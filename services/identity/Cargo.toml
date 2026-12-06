@@ -18,3 +18,6 @@ sha2.workspace = true
 skyview-common = { path = "../../crates/common" }
 skyview-auth = { path = "../../crates/auth" }
 skyview-observability = { path = "../../crates/observability" }
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }

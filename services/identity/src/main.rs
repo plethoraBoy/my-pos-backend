@@ -1010,7 +1010,21 @@ fn app(state: Arc<AppState>) -> Router {
     public.merge(protected).with_state(state)
 }
 
+/// Build the identity API router for an in-process host.
+///
+/// This uses the PostgreSQL-backed service state and is not suitable for a
+/// distributable desktop host until its data access is moved behind the local
+/// SQLite store.
+pub fn embedded_router(pool: PgPool, jwt_secret: String, refresh_secret: String) -> Router {
+    app(Arc::new(AppState {
+        pool,
+        jwt_secret,
+        refresh_secret,
+    }))
+}
+
 #[tokio::main]
+#[allow(dead_code)]
 async fn main() {
     skyview_observability::init("identity-service");
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL required");
@@ -1038,6 +1052,7 @@ async fn main() {
         .expect("identity service failed");
 }
 
+#[allow(dead_code)]
 async fn shutdown() {
     let _ = tokio::signal::ctrl_c().await;
 }
