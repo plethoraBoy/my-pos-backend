@@ -14,3 +14,6 @@ chrono.workspace = true
 tracing.workspace = true
 skyview-common = { path = "../../crates/common" }
 skyview-observability = { path = "../../crates/observability" }
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }

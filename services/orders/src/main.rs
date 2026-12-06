@@ -950,7 +950,18 @@ fn app(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+/// Build the orders API router for an in-process host.
+///
+/// The caller owns database setup and server lifecycle; the standalone service
+/// binary continues to use the same router through `app`. The returned router
+/// does not include gateway authentication middleware and must not be exposed
+/// until the embedding host applies the existing authorization layer.
+pub fn embedded_router(pool: PgPool) -> Router {
+    app(Arc::new(AppState { pool }))
+}
+
 #[tokio::main]
+#[allow(dead_code)]
 async fn main() {
     skyview_observability::init("orders-service");
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL required");
@@ -974,6 +985,7 @@ async fn main() {
         .expect("orders service failed");
 }
 
+#[allow(dead_code)]
 async fn shutdown() {
     let _ = tokio::signal::ctrl_c().await;
 }
