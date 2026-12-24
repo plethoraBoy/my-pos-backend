@@ -1652,10 +1652,16 @@ async fn upsert_tenant_staff(
         r#"SELECT EXISTS(SELECT 1 FROM "TenantBranch" WHERE "tenantId"=$1 AND "branchId"=$2)"#,
     ).bind(&tenant_id).bind(&input.branch_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::Internal)?;
     if !branch_owned { return Err(ApiError::BadRequest("Branch does not belong to this tenant".to_string())); }
-    let user_exists=sqlx::query_scalar::<_,bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "User" WHERE id=$1 AND active=true AND "deletedAt" IS NULL)"#,
-    ).bind(&input.user_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::Internal)?;
-    if !user_exists { return Err(ApiError::NotFound); }
+    let user_role=sqlx::query_scalar::<_,String>(
+        r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
+           WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL"#,
+    ).bind(&input.user_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
+      .ok_or(ApiError::NotFound)?;
+    if is_platform_admin(&user_role) || is_support_admin(&user_role) {
+        return Err(ApiError::BadRequest(
+            "Platform administrator accounts cannot be assigned restaurant staff roles".to_string(),
+        ));
+    }
 
     sqlx::query(
         r#"INSERT INTO "TenantUser" (id,"tenantId","userId",role,active,"createdAt","updatedAt")
@@ -1703,6 +1709,17 @@ async fn patch_tenant_staff(
         }
     }
     let mut tx=state.pool.begin().await.map_err(|_|ApiError::Internal)?;
+    let user_role=sqlx::query_scalar::<_,String>(
+        r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
+           JOIN "TenantUser" tu ON tu."userId"=u.id AND tu."tenantId"=$2
+           WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL AND tu.active=true"#,
+    ).bind(&user_id).bind(&tenant_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
+      .ok_or(ApiError::NotFound)?;
+    if is_platform_admin(&user_role) || is_support_admin(&user_role) {
+        return Err(ApiError::BadRequest(
+            "Platform administrator accounts cannot be changed through restaurant staff management".to_string(),
+        ));
+    }
     if let Some(branch_id)=input.branch_id.as_deref() {
         let branch_owned=sqlx::query_scalar::<_,bool>(
             r#"SELECT EXISTS(SELECT 1 FROM "TenantBranch" WHERE "tenantId"=$1 AND "branchId"=$2)"#,
