@@ -1085,11 +1085,14 @@ fn support_can_read(path: &str) -> bool {
     matches!(
         path,
         "/api/v1/platform/overview"
+            | "/api/v1/platform/admins"
             | "/api/v1/audit"
             | "/api/v1/plans"
             | "/api/v1/tenants"
             | "/api/v1/platform/feature-flags"
     ) || (path.starts_with("/api/v1/platform/feature-flags/") && path.ends_with("/evaluate"))
+        || (path.starts_with("/api/v1/tenants/")
+            && (path.ends_with("/feature-overrides") || path.ends_with("/features/effective")))
 }
 
 async fn user_has_tenant_access(
@@ -1155,15 +1158,13 @@ async fn platform_authorization(
     let role = normalized_role(&claims.role);
 
     if path.starts_with("/api/v1/tenant/me") {
-        if !is_platform_admin(&role) {
-            if !is_tenant_role(&role) || !user_has_tenant_access(&state.pool, &claims.sub, false).await? {
-                return Err(ApiError::Forbidden);
-            }
-            if request.method() != Method::GET
-                && !user_has_tenant_access(&state.pool, &claims.sub, true).await?
-            {
-                return Err(ApiError::Forbidden);
-            }
+        if !is_tenant_role(&role) || !user_has_tenant_access(&state.pool, &claims.sub, false).await? {
+            return Err(ApiError::Forbidden);
+        }
+        if request.method() != Method::GET
+            && !user_has_tenant_access(&state.pool, &claims.sub, true).await?
+        {
+            return Err(ApiError::Forbidden);
         }
     } else if path.starts_with("/api/v1/platform/") || path == "/api/v1/platform" {
         let support_read = is_support_admin(&role)
@@ -1260,12 +1261,9 @@ async fn tenant_id_for_user(pool: &PgPool, user_id: &str) -> Result<String, ApiE
            FROM "Tenant" t
            LEFT JOIN "TenantUser" tu
              ON tu."tenantId"=t.id AND tu."userId"=$1 AND tu.active=true
-           LEFT JOIN "TenantBranch" tb ON tb."tenantId"=t.id
-           LEFT JOIN "User" u ON u.id=$1
            WHERE t.status NOT IN ('SUSPENDED','CANCELLED','DELETED')
-             AND (t."ownerUserId"=$1 OR tu.id IS NOT NULL
-                  OR (u."branchId" IS NOT NULL AND tb."branchId"=u."branchId"))
-           ORDER BY CASE WHEN t."ownerUserId"=$1 THEN 0 WHEN tu.id IS NOT NULL THEN 1 ELSE 2 END,
+             AND (t."ownerUserId"=$1 OR tu.id IS NOT NULL)
+           ORDER BY CASE WHEN t."ownerUserId"=$1 THEN 0 ELSE 1 END,
                     t."createdAt" ASC
            LIMIT 1"#,
     )
@@ -1617,9 +1615,25 @@ async fn patch_tenant_staff(
      .bind(input.active).bind(&tenant_id).bind(&user_id)
      .fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
      .ok_or(ApiError::NotFound)?;
-    if let Some(branch_id)=input.branch_id.as_deref() {
-        sqlx::query(r#"UPDATE "User" SET "branchId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
-            .bind(branch_id).bind(&user_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+    if input.branch_id.is_some() || input.role.is_some() {
+        let staff_role = input.role.as_deref().map(|value| value.trim().to_ascii_uppercase());
+        let global_role = match staff_role.as_deref() {
+            Some("MANAGER") => Some("Branch Manager"),
+            Some("CASHIER") => Some("Cashier"),
+            Some("WAITER") => Some("Waiter"),
+            Some("KITCHEN") => Some("Kitchen Staff"),
+            Some("INVENTORY") => Some("Inventory Manager"),
+            _ => None,
+        };
+        if let Some(branch_id) = input.branch_id.as_deref() {
+            if let Some(global_role) = global_role {
+                sqlx::query(r#"UPDATE "User" SET "branchId"=$1,"roleId"=(SELECT id FROM "Role" WHERE name=$2),"updatedAt"=NOW() WHERE id=$3"#)
+                    .bind(branch_id).bind(global_role).bind(&user_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+            } else {
+                sqlx::query(r#"UPDATE "User" SET "branchId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
+                    .bind(branch_id).bind(&user_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+            }
+        }
     }
     audit_in_transaction(&mut tx,&claims.sub,"TENANT_STAFF_UPDATED","TenantUser",&user_id,
         &json!({"tenantId":tenant_id,"role":input.role,"active":input.active,"branchId":input.branch_id})).await?;
@@ -2091,15 +2105,27 @@ async fn set_platform_admin(
     .await
     .map_err(|_| ApiError::Internal)?
     .ok_or(ApiError::NotFound)?;
-    let exists = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "User" WHERE id=$1 AND active=true AND "deletedAt" IS NULL)"#,
+    let current_role = sqlx::query_scalar::<_, String>(
+        r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
+           WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL"#,
     )
     .bind(&input.user_id)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| ApiError::Internal)?;
-    if !exists {
-        return Err(ApiError::NotFound);
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::NotFound)?;
+    if is_platform_owner(&current_role) && role_normalized != "platform owner" {
+        let owner_count = sqlx::query_scalar::<_, i64>(
+            r#"SELECT COUNT(*) FROM "User" u JOIN "Role" r ON r.id=u."roleId"
+               WHERE u.active=true AND u."deletedAt" IS NULL
+                 AND lower(r.name) IN ('super admin','platform owner')"#,
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+        if owner_count <= 1 {
+            return Err(ApiError::Conflict("The last active Platform Owner cannot be demoted or removed.".to_string()));
+        }
     }
     sqlx::query(r#"UPDATE "User" SET "roleId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
         .bind(&role_id).bind(&input.user_id)
