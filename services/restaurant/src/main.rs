@@ -203,7 +203,9 @@ async fn update_branch(
     if r.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
-    Ok(Json(json!({ "id": id, "name": req.name, "code": req.code })))
+    Ok(Json(
+        json!({ "id": id, "name": req.name, "code": req.code }),
+    ))
 }
 
 async fn delete_branch(
@@ -313,7 +315,10 @@ async fn create_table(
     if number.is_empty() {
         return Err(ApiError::BadRequest("Table number required".to_string()));
     }
-    let floor_id = req.floor_id.filter(|v| !v.is_empty()).ok_or_else(|| ApiError::BadRequest("Floor required".to_string()))?;
+    let floor_id = req
+        .floor_id
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| ApiError::BadRequest("Floor required".to_string()))?;
     let id = Uuid::new_v4().to_string();
     sqlx::query(r#"INSERT INTO "DiningTable" (id,"floorId",number,capacity,status,"posX","posY",shape) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"#)
         .bind(&id).bind(floor_id).bind(number).bind(req.capacity.unwrap_or(4))
@@ -577,11 +582,20 @@ async fn list_all_tables(State(state): State<Arc<AppState>>) -> Result<Json<Vec<
     Ok(Json(rows.into_iter().map(|r| r.get("value")).collect()))
 }
 
-fn theme_key(scope: &str, module_id: Option<&str>, page_key: Option<&str>, component_id: Option<&str>) -> String {
+fn theme_key(
+    scope: &str,
+    module_id: Option<&str>,
+    page_key: Option<&str>,
+    component_id: Option<&str>,
+) -> String {
     match scope {
         "module" => format!("theme:module:{}", module_id.unwrap_or("")),
         "page" => format!("theme:page:{}", page_key.unwrap_or("")),
-        "component" => format!("theme:component:{}:{}", page_key.unwrap_or(""), component_id.unwrap_or("")),
+        "component" => format!(
+            "theme:component:{}:{}",
+            page_key.unwrap_or(""),
+            component_id.unwrap_or("")
+        ),
         _ => "theme:global".to_string(),
     }
 }
@@ -642,9 +656,13 @@ async fn theme_config(
                 let mut baseline = json!({});
                 for name in ["global", "module", "page", "component"] {
                     let key = keys.get(name).and_then(Value::as_str).unwrap_or_default();
-                    if key == selected { continue; }
+                    if key == selected {
+                        continue;
+                    }
                     if let Some(envelope) = theme_envelope(&state.pool, key).await? {
-                        if let Some(value) = envelope.get("value") { merge_json(&mut baseline, value); }
+                        if let Some(value) = envelope.get("value") {
+                            merge_json(&mut baseline, value);
+                        }
                     }
                 }
                 let _ = value;
@@ -675,15 +693,24 @@ async fn put_theme_config(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ThemeWriteInput>,
 ) -> Result<Json<Value>, ApiError> {
-    let key = theme_key(&req.scope, req.module_id.as_deref(), req.page_key.as_deref(), req.component_id.as_deref());
-    let mut envelope = theme_envelope(&state.pool, &key).await?.unwrap_or_else(|| json!({
-        "key": key.clone(), "scope": req.scope, "value": {}, "version": 0,
-        "updatedAt": chrono::Utc::now().to_rfc3339()
-    }));
+    let key = theme_key(
+        &req.scope,
+        req.module_id.as_deref(),
+        req.page_key.as_deref(),
+        req.component_id.as_deref(),
+    );
+    let mut envelope = theme_envelope(&state.pool, &key).await?.unwrap_or_else(|| {
+        json!({
+            "key": key.clone(), "scope": req.scope, "value": {}, "version": 0,
+            "updatedAt": chrono::Utc::now().to_rfc3339()
+        })
+    });
     let version = envelope.get("version").and_then(Value::as_u64).unwrap_or(0);
     if let Some(expected) = req.expected_version {
         if expected != version {
-            return Err(ApiError::Conflict("Theme config version changed".to_string()));
+            return Err(ApiError::Conflict(
+                "Theme config version changed".to_string(),
+            ));
         }
     }
     if let Some(value) = envelope.get_mut("value") {
@@ -704,11 +731,20 @@ async fn delete_theme_config(
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let scope = query.get("scope").map(String::as_str).unwrap_or("global");
-    let key = theme_key(scope, query.get("moduleId").map(String::as_str),
-        query.get("pageKey").map(String::as_str), query.get("componentId").map(String::as_str));
+    let key = theme_key(
+        scope,
+        query.get("moduleId").map(String::as_str),
+        query.get("pageKey").map(String::as_str),
+        query.get("componentId").map(String::as_str),
+    );
     let r = sqlx::query(r#"DELETE FROM "Setting" WHERE key=$1"#)
-        .bind(&key).execute(&state.pool).await.map_err(|_| ApiError::Internal)?;
-    Ok(Json(json!({ "key": key, "removed": r.rows_affected() > 0 })))
+        .bind(&key)
+        .execute(&state.pool)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    Ok(Json(
+        json!({ "key": key, "removed": r.rows_affected() > 0 }),
+    ))
 }
 
 fn app(state: Arc<AppState>) -> Router {
@@ -764,7 +800,12 @@ fn app(state: Arc<AppState>) -> Router {
             axum::routing::put(update_reservation).delete(delete_reservation),
         )
         .route("/api/v1/settings", get(list_settings))
-        .route("/api/v1/settings/theme-config", get(theme_config).put(put_theme_config).delete(delete_theme_config))
+        .route(
+            "/api/v1/settings/theme-config",
+            get(theme_config)
+                .put(put_theme_config)
+                .delete(delete_theme_config),
+        )
         .route("/api/v1/settings/:key", axum::routing::put(put_setting))
         .with_state(state)
 }

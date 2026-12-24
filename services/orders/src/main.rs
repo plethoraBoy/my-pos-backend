@@ -587,12 +587,13 @@ async fn cancel_order(
     if status == "CANCELLED" {
         return Ok(Json(json!({ "id": id, "status": "CANCELLED" })));
     }
-    let items =
-        sqlx::query(r#"SELECT "menuItemId", quantity::int4 AS quantity FROM "OrderItem" WHERE "orderId" = $1"#)
-            .bind(&id)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|_| ApiError::Internal)?;
+    let items = sqlx::query(
+        r#"SELECT "menuItemId", quantity::int4 AS quantity FROM "OrderItem" WHERE "orderId" = $1"#,
+    )
+    .bind(&id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?;
     for item in items {
         let menu_item_id: String = item.get("menuItemId");
         let quantity: i32 = item.get("quantity");

@@ -25,7 +25,11 @@ struct Filters {
     branch_id: String,
     #[serde(default = "default_page")]
     page: i64,
-    #[serde(default = "default_page_size", rename = "pageSize", alias = "page_size")]
+    #[serde(
+        default = "default_page_size",
+        rename = "pageSize",
+        alias = "page_size"
+    )]
     page_size: i64,
     #[serde(default)]
     search: String,
@@ -156,7 +160,11 @@ async fn sales_paged(
     let branch = f.branch_id.clone();
     let limit = f.page_size.clamp(1, 200);
     let offset = (f.page.max(1) - 1) * limit;
-    let direction = if f.sort_dir.eq_ignore_ascii_case("asc") { "ASC" } else { "DESC" };
+    let direction = if f.sort_dir.eq_ignore_ascii_case("asc") {
+        "ASC"
+    } else {
+        "DESC"
+    };
     let order_column = match f.sort_by.to_ascii_lowercase().as_str() {
         "ordernumber" => "o.\"orderNumber\"",
         "total" => "o.total",
@@ -198,7 +206,11 @@ async fn sales_paged(
     .await
     .map_err(|_| ApiError::Internal)?;
     let values: Vec<Value> = rows.into_iter().map(|r| r.get("value")).collect();
-    let total_pages = if total == 0 { 0 } else { (total + limit - 1) / limit };
+    let total_pages = if total == 0 {
+        0
+    } else {
+        (total + limit - 1) / limit
+    };
     Ok(Json(json!({
         "data": values,
         "total": total,
@@ -318,8 +330,18 @@ async fn export_report(
     State(state): State<Arc<AppState>>,
     Path(kind): Path<String>,
     Query(f): Query<Filters>,
-) -> Result<([(axum::http::HeaderName, axum::http::HeaderValue); 1], String), ApiError> {
-    let branch = if f.branch_id.is_empty() { String::new() } else { f.branch_id.clone() };
+) -> Result<
+    (
+        [(axum::http::HeaderName, axum::http::HeaderValue); 1],
+        String,
+    ),
+    ApiError,
+> {
+    let branch = if f.branch_id.is_empty() {
+        String::new()
+    } else {
+        f.branch_id.clone()
+    };
     let (columns, sql): (&[&str], String) = match kind.as_str() {
         "sales" => (
             &["id", "orderNumber", "status", "total", "createdAt"],
@@ -360,7 +382,13 @@ async fn export_report(
         csv.push_str(&line);
         csv.push('\n');
     }
-    Ok(([(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("text/csv"))], csv))
+    Ok((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("text/csv"),
+        )],
+        csv,
+    ))
 }
 
 fn app(state: Arc<AppState>) -> Router {

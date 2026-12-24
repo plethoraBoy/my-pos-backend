@@ -318,7 +318,9 @@ async fn whatsapp_share(
             _ => format!("%{byte:02X}"),
         })
         .collect::<String>();
-    Ok(Json(json!({ "url": format!("https://wa.me/?text={encoded}") })))
+    Ok(Json(
+        json!({ "url": format!("https://wa.me/?text={encoded}") }),
+    ))
 }
 
 fn app(state: Arc<AppState>) -> Router {

@@ -508,7 +508,9 @@ async fn create_purchase_order(
             .sum::<f64>()
     };
     if !total.is_finite() || total < 0.0 {
-        return Err(ApiError::BadRequest("Invalid purchase order total".to_string()));
+        return Err(ApiError::BadRequest(
+            "Invalid purchase order total".to_string(),
+        ));
     }
     let status = req
         .status
@@ -523,7 +525,9 @@ async fn create_purchase_order(
     let mut items = Vec::with_capacity(req.items.len());
     for item in &req.items {
         if !item.quantity.is_finite() || item.quantity <= 0.0 || !item.unit_cost.is_finite() {
-            return Err(ApiError::BadRequest("Invalid purchase order item".to_string()));
+            return Err(ApiError::BadRequest(
+                "Invalid purchase order item".to_string(),
+            ));
         }
         let item_id = Uuid::new_v4().to_string();
         sqlx::query(
@@ -590,7 +594,9 @@ async fn receive_purchase_order(
     for line in &req.lines {
         let quantity = line.quantity.0;
         if !quantity.is_finite() || quantity <= 0.0 {
-            return Err(ApiError::BadRequest("Invalid received quantity".to_string()));
+            return Err(ApiError::BadRequest(
+                "Invalid received quantity".to_string(),
+            ));
         }
         let item: Option<(String, f64, f64, f64)> = sqlx::query_as(
             r#"SELECT "ingredientId",quantity,"receivedQty","unitCost"
@@ -607,9 +613,14 @@ async fn receive_purchase_order(
                 "Received quantity exceeds ordered quantity".to_string(),
             ));
         }
-        sqlx::query(r#"UPDATE "PurchaseOrderItem" SET "receivedQty" = "receivedQty" + $1 WHERE id = $2"#)
-            .bind(quantity).bind(&line.purchase_order_item_id)
-            .execute(&mut *tx).await.map_err(|_| ApiError::Internal)?;
+        sqlx::query(
+            r#"UPDATE "PurchaseOrderItem" SET "receivedQty" = "receivedQty" + $1 WHERE id = $2"#,
+        )
+        .bind(quantity)
+        .bind(&line.purchase_order_item_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
         sqlx::query(
             r#"INSERT INTO "Inventory" (id,"branchId","ingredientId",quantity,"updatedAt")
                VALUES ($1,$2,$3,$4,NOW())
@@ -894,7 +905,9 @@ async fn record_batch_usage(
     .map_err(|_| ApiError::Internal)?;
     let (branch_id, ingredient_id, available) = batch.ok_or(ApiError::NotFound)?;
     if quantity > available + 1e-6 {
-        return Err(ApiError::BadRequest("Usage exceeds batch quantity".to_string()));
+        return Err(ApiError::BadRequest(
+            "Usage exceeds batch quantity".to_string(),
+        ));
     }
     let usage_id = Uuid::new_v4().to_string();
     sqlx::query(

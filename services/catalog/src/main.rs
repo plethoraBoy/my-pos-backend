@@ -199,7 +199,9 @@ fn parse_csv(input: &str) -> Result<Vec<Vec<String>>, ApiError> {
         index += 1;
     }
     if quoted {
-        return Err(ApiError::BadRequest("Unterminated quoted field".to_string()));
+        return Err(ApiError::BadRequest(
+            "Unterminated quoted field".to_string(),
+        ));
     }
     if !field.is_empty() || !row.is_empty() {
         row.push(field);
@@ -218,7 +220,10 @@ fn csv_number(raw: &str, label: &str) -> Result<f64, ApiError> {
 }
 
 fn csv_bool(raw: &str) -> bool {
-    matches!(raw.trim().to_lowercase().as_str(), "true" | "1" | "yes" | "y")
+    matches!(
+        raw.trim().to_lowercase().as_str(),
+        "true" | "1" | "yes" | "y"
+    )
 }
 
 fn csv_field<'a>(positions: &HashMap<String, usize>, cells: &'a [String], key: &str) -> &'a str {
@@ -976,7 +981,10 @@ async fn create_recipe(
         tracing::error!(error = %error, "recipe commit failed");
         ApiError::Internal
     })?;
-    Ok((StatusCode::CREATED, Json(recipe_json(&state.pool, &id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(recipe_json(&state.pool, &id).await?),
+    ))
 }
 
 async fn update_recipe(
@@ -1098,7 +1106,9 @@ async fn import_menu_csv(
 ) -> Result<Json<Value>, ApiError> {
     let rows = parse_csv(&req.csv)?;
     let Some(header) = rows.first() else {
-        return Ok(Json(json!({ "dryRun": req.dry_run, "total": 0, "created": 0, "updated": 0 })));
+        return Ok(Json(
+            json!({ "dryRun": req.dry_run, "total": 0, "created": 0, "updated": 0 }),
+        ));
     };
     let mut positions = HashMap::new();
     for (index, name) in header.iter().enumerate() {
@@ -1106,7 +1116,9 @@ async fn import_menu_csv(
     }
     for key in ["category", "name", "price"] {
         if !positions.contains_key(key) {
-            return Err(ApiError::BadRequest(format!("Missing required column: {key}")));
+            return Err(ApiError::BadRequest(format!(
+                "Missing required column: {key}"
+            )));
         }
     }
     let mut created = 0;
@@ -1273,15 +1285,10 @@ fn app(state: Arc<AppState>) -> Router {
             "/api/v1/menu-items/:id",
             get(get_item).put(update_generic_item).delete(delete_item),
         )
-        .route(
-            "/api/v1/recipes",
-            get(list_recipes).post(create_recipe),
-        )
+        .route("/api/v1/recipes", get(list_recipes).post(create_recipe))
         .route(
             "/api/v1/recipes/:id",
-            get(get_recipe)
-                .put(update_recipe)
-                .delete(delete_recipe),
+            get(get_recipe).put(update_recipe).delete(delete_recipe),
         )
         .route(
             "/api/v1/menu-items/:id/schedules",
@@ -1299,7 +1306,10 @@ fn app(state: Arc<AppState>) -> Router {
             "/api/v1/menu-items/:id/branch-prices/:bid",
             axum::routing::put(save_branch_price).delete(delete_branch_price),
         )
-        .route("/api/v1/menu-items/:id/image", axum::routing::put(save_item_image))
+        .route(
+            "/api/v1/menu-items/:id/image",
+            axum::routing::put(save_item_image),
+        )
         .route(
             "/api/v1/menu-items/:id/variants",
             axum::routing::post(create_item_variant),
@@ -1341,10 +1351,7 @@ fn app(state: Arc<AppState>) -> Router {
             "/api/v1/menu-items/:id/addon-groups/:gid",
             axum::routing::post(attach_addon_group).delete(detach_addon_group),
         )
-        .route(
-            "/api/v1/menu-csv/export",
-            get(export_menu_csv),
-        )
+        .route("/api/v1/menu-csv/export", get(export_menu_csv))
         .route(
             "/api/v1/menu-csv/import",
             axum::routing::post(import_menu_csv),
@@ -1390,10 +1397,9 @@ mod tests {
         assert_eq!(price.price, 199.5);
         assert!(price.active);
 
-        let image: ImageInput = serde_json::from_value(
-            json!({ "imageUrl": "u", "imageAlt": "a", "imageCredit": "c" }),
-        )
-        .unwrap();
+        let image: ImageInput =
+            serde_json::from_value(json!({ "imageUrl": "u", "imageAlt": "a", "imageCredit": "c" }))
+                .unwrap();
         assert_eq!(image.image_url.as_deref(), Some("u"));
         assert_eq!(image.image_alt.as_deref(), Some("a"));
         assert_eq!(image.image_credit.as_deref(), Some("c"));

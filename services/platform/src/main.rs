@@ -358,13 +358,12 @@ async fn update_plan_features(
     Extension(claims): Extension<Claims>,
     Json(req): Json<PlanFeaturesInput>,
 ) -> Result<Json<Value>, ApiError> {
-    let plan_exists = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "Plan" WHERE id=$1)"#,
-    )
-    .bind(&id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::Internal)?;
+    let plan_exists =
+        sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM "Plan" WHERE id=$1)"#)
+            .bind(&id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|_| ApiError::Internal)?;
     if !plan_exists {
         return Err(ApiError::NotFound);
     }
@@ -408,7 +407,8 @@ async fn update_plan_features(
         "Plan",
         &id,
         &json!({"count": req.features.len()}),
-    ).await?;
+    )
+    .await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(json!({ "planId": id, "saved": req.features.len() })))
 }
@@ -434,18 +434,30 @@ async fn create_tenant(
     let name = req.name.trim();
     if slug.is_empty()
         || slug.len() > 80
-        || !slug.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+        || !slug
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
         || name.is_empty()
     {
-        return Err(ApiError::BadRequest("A valid slug and non-empty tenant name are required".to_string()));
+        return Err(ApiError::BadRequest(
+            "A valid slug and non-empty tenant name are required".to_string(),
+        ));
     }
     if req.restaurant_id.is_none() && req.branch_ids.is_empty() {
         return Err(ApiError::BadRequest(
             "A restaurant tenant must be linked to an existing restaurant or branch".to_string(),
         ));
     }
-    if req.branch_ids.iter().collect::<std::collections::HashSet<_>>().len() != req.branch_ids.len() {
-        return Err(ApiError::BadRequest("branchIds must not contain duplicates".to_string()));
+    if req
+        .branch_ids
+        .iter()
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        != req.branch_ids.len()
+    {
+        return Err(ApiError::BadRequest(
+            "branchIds must not contain duplicates".to_string(),
+        ));
     }
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
@@ -459,7 +471,11 @@ async fn create_tenant(
         .fetch_one(&mut *tx)
         .await
         .map_err(|_| ApiError::Internal)?;
-        if !exists { return Err(ApiError::BadRequest("Restaurant does not exist".to_string())); }
+        if !exists {
+            return Err(ApiError::BadRequest(
+                "Restaurant does not exist".to_string(),
+            ));
+        }
         Some(restaurant_id.to_string())
     } else if !req.branch_ids.is_empty() {
         let found = sqlx::query_scalar::<_, Option<String>>(
@@ -487,7 +503,9 @@ async fn create_tenant(
         .await
         .map_err(|_| ApiError::Internal)?;
         if count != req.branch_ids.len() as i64 {
-            return Err(ApiError::BadRequest("Every branch must belong to the selected restaurant".to_string()));
+            return Err(ApiError::BadRequest(
+                "Every branch must belong to the selected restaurant".to_string(),
+            ));
         }
     }
 
@@ -499,7 +517,11 @@ async fn create_tenant(
         .fetch_one(&mut *tx)
         .await
         .map_err(|_| ApiError::Internal)?;
-        if !owner_exists { return Err(ApiError::BadRequest("Tenant owner account is not active".to_string())); }
+        if !owner_exists {
+            return Err(ApiError::BadRequest(
+                "Tenant owner account is not active".to_string(),
+            ));
+        }
         let owner_role = sqlx::query_scalar::<_, String>(
             r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId" WHERE u.id=$1"#,
         )
@@ -584,10 +606,13 @@ async fn create_tenant(
     ).await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
 
-    Ok((StatusCode::CREATED, Json(json!({
-        "id":tenant_id,"slug":slug,"name":name,"status":"ACTIVE",
-        "restaurantId":restaurant_id,"branchCount":branch_count
-    }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id":tenant_id,"slug":slug,"name":name,"status":"ACTIVE",
+            "restaurantId":restaurant_id,"branchCount":branch_count
+        })),
+    ))
 }
 
 async fn set_subscription(
@@ -596,13 +621,12 @@ async fn set_subscription(
     Extension(claims): Extension<Claims>,
     Json(req): Json<SubscriptionInput>,
 ) -> Result<Json<Value>, ApiError> {
-    let tenant_exists = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#,
-    )
-    .bind(&id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::Internal)?;
+    let tenant_exists =
+        sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#)
+            .bind(&id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|_| ApiError::Internal)?;
     if !tenant_exists {
         return Err(ApiError::NotFound);
     }
@@ -614,7 +638,9 @@ async fn set_subscription(
     .await
     .map_err(|_| ApiError::Internal)?;
     if !plan_exists {
-        return Err(ApiError::BadRequest("An active subscription plan is required".to_string()));
+        return Err(ApiError::BadRequest(
+            "An active subscription plan is required".to_string(),
+        ));
     }
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
@@ -633,7 +659,8 @@ async fn set_subscription(
         "Subscription",
         &sid,
         &json!({"tenantId": id, "planId": req.plan_id}),
-    ).await?;
+    )
+    .await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(json!({ "id": sid, "status": "ACTIVE" })))
 }
@@ -646,15 +673,16 @@ async fn register_device(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let device_id = req.device_id.trim();
     if device_id.is_empty() || device_id.len() > 160 {
-        return Err(ApiError::BadRequest("A valid device ID is required".to_string()));
+        return Err(ApiError::BadRequest(
+            "A valid device ID is required".to_string(),
+        ));
     }
-    let tenant_exists = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#,
-    )
-    .bind(&id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::Internal)?;
+    let tenant_exists =
+        sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#)
+            .bind(&id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|_| ApiError::Internal)?;
     if !tenant_exists {
         return Err(ApiError::NotFound);
     }
@@ -671,9 +699,13 @@ async fn register_device(
         "RegisteredDevice",
         &did,
         &json!({"tenantId": id, "deviceId": device_id}),
-    ).await?;
+    )
+    .await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
-    Ok((StatusCode::CREATED, Json(json!({ "id": did, "deviceId": device_id }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": did, "deviceId": device_id })),
+    ))
 }
 
 async fn enterprise_records(
@@ -768,7 +800,9 @@ async fn create_rule(
     let name = req.name.as_deref().unwrap_or("").trim();
     let trigger = req.trigger.as_deref().unwrap_or("").trim();
     if name.is_empty() || trigger.is_empty() {
-        return Err(ApiError::BadRequest("Name and trigger required".to_string()));
+        return Err(ApiError::BadRequest(
+            "Name and trigger required".to_string(),
+        ));
     }
     let id = Uuid::new_v4().to_string();
     let branch = match req.branch_id {
@@ -907,8 +941,13 @@ async fn decide_approval(
     Path(id): Path<String>,
     Json(req): Json<DecisionInput>,
 ) -> Result<Json<Value>, ApiError> {
-    if !matches!(req.decision.to_ascii_uppercase().as_str(), "APPROVED" | "REJECTED") {
-        return Err(ApiError::BadRequest("Decision must be APPROVED or REJECTED".to_string()));
+    if !matches!(
+        req.decision.to_ascii_uppercase().as_str(),
+        "APPROVED" | "REJECTED"
+    ) {
+        return Err(ApiError::BadRequest(
+            "Decision must be APPROVED or REJECTED".to_string(),
+        ));
     }
     let r = sqlx::query(r#"UPDATE "ApprovalRequest" SET status=$1,decision=$1,comment=$2,"decidedAt"=NOW(),"updatedAt"=NOW() WHERE id=$3"#)
         .bind(req.decision.to_ascii_uppercase())
@@ -974,7 +1013,9 @@ async fn update_task(
         .bind(req.enabled)
         .bind(&id)
         .execute(&state.pool).await.map_err(|_| ApiError::Internal)?;
-    if r.rows_affected() == 0 { return Err(ApiError::NotFound); }
+    if r.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
     Ok(Json(json!({ "id": id })))
 }
 
@@ -983,7 +1024,10 @@ async fn run_task(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let row = sqlx::query(r#"SELECT "ruleId","branchId" FROM "ScheduledTask" WHERE id=$1"#)
-        .bind(&id).fetch_optional(&state.pool).await.map_err(|_| ApiError::Internal)?
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| ApiError::Internal)?
         .ok_or(ApiError::NotFound)?;
     let rule_id: String = row.get("ruleId");
     let branch: String = row.get("branchId");
@@ -992,8 +1036,13 @@ async fn run_task(
         VALUES ($1,$2,$3,'SUCCESS',0,'[]','SCHEDULED',NOW())"#)
         .bind(&run_id).bind(rule_id).bind(branch)
         .execute(&state.pool).await.map_err(|_| ApiError::Internal)?;
-    sqlx::query(r#"UPDATE "ScheduledTask" SET "lastRunAt"=NOW(),"lastStatus"='SUCCESS' WHERE id=$1"#)
-        .bind(&id).execute(&state.pool).await.map_err(|_| ApiError::Internal)?;
+    sqlx::query(
+        r#"UPDATE "ScheduledTask" SET "lastRunAt"=NOW(),"lastStatus"='SUCCESS' WHERE id=$1"#,
+    )
+    .bind(&id)
+    .execute(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
     Ok((StatusCode::CREATED, Json(json!({ "id": run_id }))))
 }
 
@@ -1019,7 +1068,10 @@ async fn retry_run(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let row = sqlx::query(r#"SELECT "ruleId","branchId" FROM "WorkflowRun" WHERE id=$1"#)
-        .bind(&id).fetch_optional(&state.pool).await.map_err(|_| ApiError::Internal)?
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| ApiError::Internal)?
         .ok_or(ApiError::NotFound)?;
     let run_id = Uuid::new_v4().to_string();
     sqlx::query(r#"INSERT INTO "WorkflowRun" (id,"ruleId","branchId",status,matched,details,"triggeredBy","retryOfRunId","createdAt")
@@ -1063,14 +1115,26 @@ async fn enterprise_resources(
                AND ($4='' OR name ILIKE '%'||$4||'%')
              ORDER BY "createdAt" DESC LIMIT $5 OFFSET $6) t"#,
     )
-    .bind(&key).bind(query.branch_id.as_deref()).bind(query.status.unwrap_or_default())
-    .bind(query.search.unwrap_or_default()).bind(size).bind((page - 1) * size)
-    .fetch_one(&state.pool).await.map_err(|_| ApiError::Internal)?;
+    .bind(&key)
+    .bind(query.branch_id.as_deref())
+    .bind(query.status.unwrap_or_default())
+    .bind(query.search.unwrap_or_default())
+    .bind(size)
+    .bind((page - 1) * size)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
     let total: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM "EnterpriseRecord" WHERE key=$1 AND "deletedAt" IS NULL"#,
-    ).bind(&key).fetch_one(&state.pool).await.map_err(|_| ApiError::Internal)?;
+    )
+    .bind(&key)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
     let items: Value = rows.get("value");
-    Ok(Json(json!({ "items": items, "total": total, "page": page, "pageSize": size })))
+    Ok(Json(
+        json!({ "items": items, "total": total, "page": page, "pageSize": size }),
+    ))
 }
 
 async fn enterprise_create(
@@ -1079,9 +1143,14 @@ async fn enterprise_create(
     Json(req): Json<EnterpriseInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let name = req.name.as_deref().unwrap_or("").trim().to_string();
-    if name.is_empty() { return Err(ApiError::BadRequest("Name required".to_string())); }
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("Name required".to_string()));
+    }
     let id = Uuid::new_v4().to_string();
-    let branch = match req.branch_id { Some(v) if !v.is_empty() => Some(v), _ => None };
+    let branch = match req.branch_id {
+        Some(v) if !v.is_empty() => Some(v),
+        _ => None,
+    };
     let actor = default_actor(&state.pool).await;
     sqlx::query(r#"INSERT INTO "EnterpriseRecord" (id,key,name,"branchId",status,payload,"createdById","updatedById","createdAt","updatedAt")
         VALUES ($1,$2,$3,$4,COALESCE($5,'ACTIVE'),COALESCE($6,'{}'::jsonb),$7,$7,NOW(),NOW())"#)
@@ -1101,7 +1170,9 @@ async fn enterprise_update(
         .bind(req.name.as_deref().map(str::trim)).bind(req.status)
         .bind(req.payload.map(|v| v.to_string())).bind(key).bind(id.clone())
         .execute(&state.pool).await.map_err(|_| ApiError::Internal)?;
-    if r.rows_affected() == 0 { return Err(ApiError::NotFound); }
+    if r.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
     Ok(Json(json!({ "id": id })))
 }
 
@@ -1111,7 +1182,9 @@ async fn enterprise_delete(
 ) -> Result<StatusCode, ApiError> {
     let r = sqlx::query(r#"UPDATE "EnterpriseRecord" SET "deletedAt"=NOW(),status='ARCHIVED',"updatedAt"=NOW() WHERE key=$1 AND id=$2 AND "deletedAt" IS NULL"#)
         .bind(key).bind(id).execute(&state.pool).await.map_err(|_| ApiError::Internal)?;
-    if r.rows_affected() == 0 { return Err(ApiError::NotFound); }
+    if r.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1121,7 +1194,9 @@ async fn enterprise_restore(
 ) -> Result<Json<Value>, ApiError> {
     let r = sqlx::query(r#"UPDATE "EnterpriseRecord" SET "deletedAt"=NULL,status='ACTIVE',"updatedAt"=NOW() WHERE key=$1 AND id=$2"#)
         .bind(key).bind(id.clone()).execute(&state.pool).await.map_err(|_| ApiError::Internal)?;
-    if r.rows_affected() == 0 { return Err(ApiError::NotFound); }
+    if r.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
     Ok(Json(json!({ "id": id })))
 }
 
@@ -1146,15 +1221,14 @@ async fn enterprise_system(
     let row = sqlx::query(r#"SELECT json_build_object('key',key,'name',name,'status',status,'payload',payload) AS value
         FROM "EnterpriseRecord" WHERE key=$1 AND "deletedAt" IS NULL ORDER BY "createdAt" DESC LIMIT 1"#)
         .bind(key).fetch_optional(&state.pool).await.map_err(|_| ApiError::Internal)?;
-    Ok(Json(row.map(|r| r.get("value")).unwrap_or_else(|| json!({ "settings": [] }))))
+    Ok(Json(
+        row.map(|r| r.get("value"))
+            .unwrap_or_else(|| json!({ "settings": [] })),
+    ))
 }
 
-
 fn normalized_role(role: &str) -> String {
-    role.trim()
-        .to_ascii_lowercase()
-        .replace('_', " ")
-        .replace('-', " ")
+    role.trim().to_ascii_lowercase().replace(['_', '-'], " ")
 }
 
 fn is_platform_owner(role: &str) -> bool {
@@ -1178,8 +1252,15 @@ fn is_support_admin(role: &str) -> bool {
 fn is_tenant_role(role: &str) -> bool {
     matches!(
         normalized_role(role).as_str(),
-        "restaurant owner" | "tenant admin" | "branch manager" | "restaurant admin"
-            | "manager" | "cashier" | "waiter" | "kitchen staff" | "inventory manager"
+        "restaurant owner"
+            | "tenant admin"
+            | "branch manager"
+            | "restaurant admin"
+            | "manager"
+            | "cashier"
+            | "waiter"
+            | "kitchen staff"
+            | "inventory manager"
     )
 }
 
@@ -1244,8 +1325,7 @@ async fn platform_authorization(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .ok_or(ApiError::Unauthorized)?;
-    let token = verify_access(token, &state.jwt_secret)
-        .map_err(|_| ApiError::Unauthorized)?;
+    let token = verify_access(token, &state.jwt_secret).map_err(|_| ApiError::Unauthorized)?;
     let mut claims = token.claims;
     let current_role = sqlx::query_scalar::<_, String>(
         r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
@@ -1260,7 +1340,9 @@ async fn platform_authorization(
     let role = normalized_role(&claims.role);
 
     if path.starts_with("/api/v1/tenant/me") {
-        if !is_tenant_role(&role) || !user_has_tenant_access(&state.pool, &claims.sub, false).await? {
+        if !is_tenant_role(&role)
+            || !user_has_tenant_access(&state.pool, &claims.sub, false).await?
+        {
             return Err(ApiError::Forbidden);
         }
         if request.method() != Method::GET
@@ -1268,22 +1350,16 @@ async fn platform_authorization(
         {
             return Err(ApiError::Forbidden);
         }
-    } else if path.starts_with("/api/v1/platform/") || path == "/api/v1/platform" {
-        let support_read = is_support_admin(&role)
-            && request.method() == Method::GET
-            && support_can_read(path);
-        if !is_platform_admin(&role) && !support_read {
-            return Err(ApiError::Forbidden);
-        }
-    } else if path.starts_with("/api/v1/tenants")
+    } else if path.starts_with("/api/v1/platform/")
+        || path == "/api/v1/platform"
+        || path.starts_with("/api/v1/tenants")
         || path.starts_with("/api/v1/plans")
         || path.starts_with("/api/v1/subscriptions")
         || path.starts_with("/api/v1/audit")
         || path.starts_with("/api/v1/page-access")
     {
-        let support_read = is_support_admin(&role)
-            && request.method() == Method::GET
-            && support_can_read(path);
+        let support_read =
+            is_support_admin(&role) && request.method() == Method::GET && support_can_read(path);
         if !is_platform_admin(&role) && !support_read {
             return Err(ApiError::Forbidden);
         }
@@ -1306,7 +1382,9 @@ fn valid_feature_key(key: &str) -> bool {
         && key.len() <= 128
         && key.split(['.', '_', '-']).all(|part| {
             !part.is_empty()
-                && part.chars().all(|character| character.is_ascii_alphanumeric())
+                && part
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
         })
 }
 
@@ -1315,7 +1393,9 @@ fn parse_schedule(value: Option<&str>) -> Result<Option<chrono::NaiveDateTime>, 
         None => Ok(None),
         Some(raw) => chrono::DateTime::parse_from_rfc3339(raw)
             .map(|date| Some(date.naive_utc()))
-            .map_err(|_| ApiError::BadRequest("scheduledAt must be an RFC 3339 timestamp".to_string())),
+            .map_err(|_| {
+                ApiError::BadRequest("scheduledAt must be an RFC 3339 timestamp".to_string())
+            }),
     }
 }
 
@@ -1398,7 +1478,11 @@ async fn assert_tenant_owner_or_admin(
     .fetch_one(pool)
     .await
     .map_err(|_| ApiError::Internal)?;
-    if allowed { Ok(()) } else { Err(ApiError::Forbidden) }
+    if allowed {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden)
+    }
 }
 
 async fn list_my_tenants(
@@ -1422,14 +1506,16 @@ async fn list_my_tenants(
     .fetch_all(&state.pool)
     .await
     .map_err(|_| ApiError::Internal)?;
-    Ok(Json(rows.into_iter().map(|row|row.get("value")).collect()))
+    Ok(Json(rows.into_iter().map(|row| row.get("value")).collect()))
 }
 
 async fn effective_tenant_features(
     State(state): State<Arc<AppState>>,
     Path(tenant_id): Path<String>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
-    tenant_features_for_id(&state.pool,&tenant_id).await.map(Json)
+    tenant_features_for_id(&state.pool, &tenant_id)
+        .await
+        .map(Json)
 }
 
 async fn tenant_me(
@@ -1508,8 +1594,14 @@ async fn update_tenant_profile(
 ) -> Result<Json<Value>, ApiError> {
     let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
     assert_tenant_owner_or_admin(&state.pool, &tenant_id, &claims.sub).await?;
-    if input.name.as_deref().is_some_and(|value| value.trim().is_empty()) {
-        return Err(ApiError::BadRequest("Tenant name cannot be empty".to_string()));
+    if input
+        .name
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(ApiError::BadRequest(
+            "Tenant name cannot be empty".to_string(),
+        ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
     let row = sqlx::query(
@@ -1528,8 +1620,11 @@ async fn update_tenant_profile(
     .await
     .map_err(|_| ApiError::Internal)?
     .ok_or(ApiError::NotFound)?;
-    if input.name.is_some() || input.address.is_some() || input.phone.is_some()
-        || input.email.is_some() || input.gstin.is_some()
+    if input.name.is_some()
+        || input.address.is_some()
+        || input.phone.is_some()
+        || input.email.is_some()
+        || input.gstin.is_some()
     {
         sqlx::query(
             r#"UPDATE "Restaurant" SET
@@ -1552,7 +1647,11 @@ async fn update_tenant_profile(
         .map_err(|_| ApiError::Internal)?;
     }
     audit_in_transaction(
-        &mut tx, &claims.sub, "TENANT_PROFILE_UPDATED", "Tenant", &tenant_id,
+        &mut tx,
+        &claims.sub,
+        "TENANT_PROFILE_UPDATED",
+        "Tenant",
+        &tenant_id,
         &json!({
             "name":input.name,
             "billingEmailChanged":input.billing_email.is_some(),
@@ -1561,7 +1660,8 @@ async fn update_tenant_profile(
                 "email":input.email.is_some(),"gstin":input.gstin.is_some()
             }
         }),
-    ).await?;
+    )
+    .await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(row.get("value")))
 }
@@ -1570,93 +1670,154 @@ async fn tenant_me_branches(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Claims>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
-    let tenant_id=tenant_id_for_user(&state.pool,&claims.sub).await?;
-    let rows=sqlx::query(
+    let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
+    let rows = sqlx::query(
         r#"SELECT json_build_object('id',b.id,'name',b.name,'code',b.code,
              'address',b.address,'phone',b.phone,'restaurantId',b."restaurantId") AS value
            FROM "TenantBranch" tb JOIN "Branch" b ON b.id=tb."branchId"
            WHERE tb."tenantId"=$1 ORDER BY b.name"#,
-    ).bind(tenant_id).fetch_all(&state.pool).await.map_err(|_|ApiError::Internal)?;
-    Ok(Json(rows.into_iter().map(|row|row.get("value")).collect()))
+    )
+    .bind(tenant_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    Ok(Json(rows.into_iter().map(|row| row.get("value")).collect()))
 }
 
 async fn create_tenant_branch(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Claims>,
     Json(input): Json<TenantBranchInput>,
-) -> Result<(StatusCode,Json<Value>),ApiError> {
-    let tenant_id=tenant_id_for_user(&state.pool,&claims.sub).await?;
-    assert_tenant_owner_or_admin(&state.pool,&tenant_id,&claims.sub).await?;
-    let name=input.name.trim();
-    let code=input.code.trim().to_ascii_uppercase();
-    if name.is_empty() || code.is_empty() || code.len()>24
-        || !code.chars().all(|ch| ch.is_ascii_alphanumeric() || ch=='-' || ch=='_')
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
+    assert_tenant_owner_or_admin(&state.pool, &tenant_id, &claims.sub).await?;
+    let name = input.name.trim();
+    let code = input.code.trim().to_ascii_uppercase();
+    if name.is_empty()
+        || code.is_empty()
+        || code.len() > 24
+        || !code
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
     {
-        return Err(ApiError::BadRequest("A branch name and valid branch code are required".to_string()));
+        return Err(ApiError::BadRequest(
+            "A branch name and valid branch code are required".to_string(),
+        ));
     }
-    let mut tx=state.pool.begin().await.map_err(|_|ApiError::Internal)?;
-    let restaurant_id=sqlx::query_scalar::<_,Option<String>>(
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+    let restaurant_id = sqlx::query_scalar::<_, Option<String>>(
         r#"SELECT "restaurantId" FROM "Tenant" WHERE id=$1"#,
-    ).bind(&tenant_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
-      .flatten().ok_or_else(||ApiError::BadRequest("This tenant is not linked to a restaurant record".to_string()))?;
-    let branch_id=Uuid::new_v4().to_string();
+    )
+    .bind(&tenant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?
+    .flatten()
+    .ok_or_else(|| {
+        ApiError::BadRequest("This tenant is not linked to a restaurant record".to_string())
+    })?;
+    let branch_id = Uuid::new_v4().to_string();
     sqlx::query(
         r#"INSERT INTO "Branch" (id,"restaurantId",name,code,address,phone,"createdAt","updatedAt")
            VALUES ($1,$2,$3,$4,$5,$6,NOW(),NOW())"#,
-    ).bind(&branch_id).bind(&restaurant_id).bind(name).bind(&code)
-     .bind(input.address).bind(input.phone)
-     .execute(&mut *tx).await.map_err(|error|{
+    )
+    .bind(&branch_id)
+    .bind(&restaurant_id)
+    .bind(name)
+    .bind(&code)
+    .bind(input.address)
+    .bind(input.phone)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| {
         tracing::warn!(error=%error,code,"tenant branch create failed");
         ApiError::Conflict("Branch code already exists".to_string())
-     })?;
+    })?;
     sqlx::query(
         r#"INSERT INTO "TenantBranch" (id,"tenantId","branchId","createdAt")
            VALUES ($1,$2,$3,NOW())"#,
-    ).bind(Uuid::new_v4().to_string()).bind(&tenant_id).bind(&branch_id)
-     .execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
-    audit_in_transaction(&mut tx,&claims.sub,"TENANT_BRANCH_CREATED","Branch",&branch_id,
-        &json!({"tenantId":tenant_id,"name":name,"code":code})).await?;
-    tx.commit().await.map_err(|_|ApiError::Internal)?;
-    Ok((StatusCode::CREATED,Json(json!({"id":branch_id,"name":name,"code":code}))))
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&tenant_id)
+    .bind(&branch_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    audit_in_transaction(
+        &mut tx,
+        &claims.sub,
+        "TENANT_BRANCH_CREATED",
+        "Branch",
+        &branch_id,
+        &json!({"tenantId":tenant_id,"name":name,"code":code}),
+    )
+    .await?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id":branch_id,"name":name,"code":code})),
+    ))
 }
 
 async fn tenant_me_staff(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Claims>,
-) -> Result<Json<Vec<Value>>,ApiError> {
-    let tenant_id=tenant_id_for_user(&state.pool,&claims.sub).await?;
-    let rows=sqlx::query(
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
+    let rows = sqlx::query(
         r#"SELECT json_build_object('id',u.id,'name',u.name,'email',u.email,
              'role',tu.role,'active',tu.active,'branchId',b.id,'branchName',b.name,
              'lastLoginAt',u."lastLoginAt") AS value
            FROM "TenantUser" tu JOIN "User" u ON u.id=tu."userId"
            LEFT JOIN "Branch" b ON b.id=u."branchId"
            WHERE tu."tenantId"=$1 ORDER BY tu.role,u.name"#,
-    ).bind(tenant_id).fetch_all(&state.pool).await.map_err(|_|ApiError::Internal)?;
-    Ok(Json(rows.into_iter().map(|row|row.get("value")).collect()))
+    )
+    .bind(tenant_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    Ok(Json(rows.into_iter().map(|row| row.get("value")).collect()))
 }
 
 async fn upsert_tenant_staff(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Claims>,
     Json(input): Json<TenantStaffInput>,
-) -> Result<(StatusCode,Json<Value>),ApiError> {
-    let tenant_id=tenant_id_for_user(&state.pool,&claims.sub).await?;
-    assert_tenant_owner_or_admin(&state.pool,&tenant_id,&claims.sub).await?;
-    let role=input.role.trim().to_ascii_uppercase();
-    if !matches!(role.as_str(),"MANAGER"|"STAFF"|"CASHIER"|"WAITER"|"KITCHEN"|"INVENTORY") {
-        return Err(ApiError::BadRequest("Role must be MANAGER, STAFF, CASHIER, WAITER, KITCHEN or INVENTORY".to_string()));
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
+    assert_tenant_owner_or_admin(&state.pool, &tenant_id, &claims.sub).await?;
+    let role = input.role.trim().to_ascii_uppercase();
+    if !matches!(
+        role.as_str(),
+        "MANAGER" | "STAFF" | "CASHIER" | "WAITER" | "KITCHEN" | "INVENTORY"
+    ) {
+        return Err(ApiError::BadRequest(
+            "Role must be MANAGER, STAFF, CASHIER, WAITER, KITCHEN or INVENTORY".to_string(),
+        ));
     }
-    let mut tx=state.pool.begin().await.map_err(|_|ApiError::Internal)?;
-    let branch_owned=sqlx::query_scalar::<_,bool>(
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+    let branch_owned = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(SELECT 1 FROM "TenantBranch" WHERE "tenantId"=$1 AND "branchId"=$2)"#,
-    ).bind(&tenant_id).bind(&input.branch_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::Internal)?;
-    if !branch_owned { return Err(ApiError::BadRequest("Branch does not belong to this tenant".to_string())); }
-    let user_role=sqlx::query_scalar::<_,String>(
+    )
+    .bind(&tenant_id)
+    .bind(&input.branch_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    if !branch_owned {
+        return Err(ApiError::BadRequest(
+            "Branch does not belong to this tenant".to_string(),
+        ));
+    }
+    let user_role = sqlx::query_scalar::<_, String>(
         r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
            WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL"#,
-    ).bind(&input.user_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
-      .ok_or(ApiError::NotFound)?;
+    )
+    .bind(&input.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::NotFound)?;
     if is_platform_admin(&user_role) || is_support_admin(&user_role) {
         return Err(ApiError::BadRequest(
             "Platform administrator accounts cannot be assigned restaurant staff roles".to_string(),
@@ -1668,8 +1829,14 @@ async fn upsert_tenant_staff(
            VALUES ($1,$2,$3,$4,true,NOW(),NOW())
            ON CONFLICT ("tenantId","userId") DO UPDATE
              SET role=EXCLUDED.role,active=true,"updatedAt"=NOW()"#,
-    ).bind(Uuid::new_v4().to_string()).bind(&tenant_id).bind(&input.user_id).bind(&role)
-     .execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&tenant_id)
+    .bind(&input.user_id)
+    .bind(&role)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?;
     let global_role = match role.as_str() {
         "MANAGER" => Some("Branch Manager"),
         "CASHIER" => Some("Cashier"),
@@ -1686,13 +1853,28 @@ async fn upsert_tenant_staff(
         .execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
     } else {
         sqlx::query(r#"UPDATE "User" SET "branchId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
-            .bind(&input.branch_id).bind(&input.user_id)
-            .execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+            .bind(&input.branch_id)
+            .bind(&input.user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| ApiError::Internal)?;
     }
-    audit_in_transaction(&mut tx,&claims.sub,"TENANT_STAFF_ASSIGNED","TenantUser",&input.user_id,
-        &json!({"tenantId":tenant_id,"branchId":input.branch_id,"role":role})).await?;
-    tx.commit().await.map_err(|_|ApiError::Internal)?;
-    Ok((StatusCode::CREATED,Json(json!({"tenantId":tenant_id,"userId":input.user_id,"branchId":input.branch_id,"role":role}))))
+    audit_in_transaction(
+        &mut tx,
+        &claims.sub,
+        "TENANT_STAFF_ASSIGNED",
+        "TenantUser",
+        &input.user_id,
+        &json!({"tenantId":tenant_id,"branchId":input.branch_id,"role":role}),
+    )
+    .await?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            json!({"tenantId":tenant_id,"userId":input.user_id,"branchId":input.branch_id,"role":role}),
+        ),
+    ))
 }
 
 async fn patch_tenant_staff(
@@ -1700,31 +1882,51 @@ async fn patch_tenant_staff(
     Path(user_id): Path<String>,
     Extension(claims): Extension<Claims>,
     Json(input): Json<TenantStaffPatch>,
-) -> Result<Json<Value>,ApiError> {
-    let tenant_id=tenant_id_for_user(&state.pool,&claims.sub).await?;
-    assert_tenant_owner_or_admin(&state.pool,&tenant_id,&claims.sub).await?;
-    if let Some(role)=input.role.as_deref() {
-        if !matches!(role.trim().to_ascii_uppercase().as_str(),"MANAGER"|"STAFF"|"CASHIER"|"WAITER"|"KITCHEN"|"INVENTORY") {
-            return Err(ApiError::BadRequest("Unsupported tenant staff role".to_string()));
+) -> Result<Json<Value>, ApiError> {
+    let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
+    assert_tenant_owner_or_admin(&state.pool, &tenant_id, &claims.sub).await?;
+    if let Some(role) = input.role.as_deref() {
+        if !matches!(
+            role.trim().to_ascii_uppercase().as_str(),
+            "MANAGER" | "STAFF" | "CASHIER" | "WAITER" | "KITCHEN" | "INVENTORY"
+        ) {
+            return Err(ApiError::BadRequest(
+                "Unsupported tenant staff role".to_string(),
+            ));
         }
     }
-    let mut tx=state.pool.begin().await.map_err(|_|ApiError::Internal)?;
-    let user_role=sqlx::query_scalar::<_,String>(
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+    let user_role = sqlx::query_scalar::<_, String>(
         r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
            JOIN "TenantUser" tu ON tu."userId"=u.id AND tu."tenantId"=$2
            WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL AND tu.active=true"#,
-    ).bind(&user_id).bind(&tenant_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
-      .ok_or(ApiError::NotFound)?;
+    )
+    .bind(&user_id)
+    .bind(&tenant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::NotFound)?;
     if is_platform_admin(&user_role) || is_support_admin(&user_role) {
         return Err(ApiError::BadRequest(
-            "Platform administrator accounts cannot be changed through restaurant staff management".to_string(),
+            "Platform administrator accounts cannot be changed through restaurant staff management"
+                .to_string(),
         ));
     }
-    if let Some(branch_id)=input.branch_id.as_deref() {
-        let branch_owned=sqlx::query_scalar::<_,bool>(
+    if let Some(branch_id) = input.branch_id.as_deref() {
+        let branch_owned = sqlx::query_scalar::<_, bool>(
             r#"SELECT EXISTS(SELECT 1 FROM "TenantBranch" WHERE "tenantId"=$1 AND "branchId"=$2)"#,
-        ).bind(&tenant_id).bind(branch_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::Internal)?;
-        if !branch_owned { return Err(ApiError::BadRequest("Branch does not belong to this tenant".to_string())); }
+        )
+        .bind(&tenant_id)
+        .bind(branch_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+        if !branch_owned {
+            return Err(ApiError::BadRequest(
+                "Branch does not belong to this tenant".to_string(),
+            ));
+        }
     }
     let row=sqlx::query(
         r#"UPDATE "TenantUser" SET role=COALESCE($1,role),active=COALESCE($2,active),"updatedAt"=NOW()
@@ -1735,7 +1937,10 @@ async fn patch_tenant_staff(
      .fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
      .ok_or(ApiError::NotFound)?;
     if input.branch_id.is_some() || input.role.is_some() {
-        let staff_role = input.role.as_deref().map(|value| value.trim().to_ascii_uppercase());
+        let staff_role = input
+            .role
+            .as_deref()
+            .map(|value| value.trim().to_ascii_uppercase());
         let global_role = match staff_role.as_deref() {
             Some("MANAGER") => Some("Branch Manager"),
             Some("CASHIER") => Some("Cashier"),
@@ -1750,41 +1955,51 @@ async fn patch_tenant_staff(
                     .bind(branch_id).bind(global_role).bind(&user_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
             } else {
                 sqlx::query(r#"UPDATE "User" SET "branchId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
-                    .bind(branch_id).bind(&user_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+                    .bind(branch_id)
+                    .bind(&user_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| ApiError::Internal)?;
             }
         }
     }
     audit_in_transaction(&mut tx,&claims.sub,"TENANT_STAFF_UPDATED","TenantUser",&user_id,
         &json!({"tenantId":tenant_id,"role":input.role,"active":input.active,"branchId":input.branch_id})).await?;
-    tx.commit().await.map_err(|_|ApiError::Internal)?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(row.get("value")))
 }
 
 async fn tenant_me_devices(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Claims>,
-) -> Result<Json<Vec<Value>>,ApiError> {
-    let tenant_id=tenant_id_for_user(&state.pool,&claims.sub).await?;
-    let rows=sqlx::query(
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
+    let rows = sqlx::query(
         r#"SELECT json_build_object('id',id,'deviceId',"deviceId",'label',label,
              'role',role,'active',active,'lastSeenAt',"lastSeenAt",'createdAt',"createdAt") AS value
            FROM "RegisteredDevice" WHERE "tenantId"=$1 ORDER BY "createdAt" DESC"#,
-    ).bind(tenant_id).fetch_all(&state.pool).await.map_err(|_|ApiError::Internal)?;
-    Ok(Json(rows.into_iter().map(|row|row.get("value")).collect()))
+    )
+    .bind(tenant_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    Ok(Json(rows.into_iter().map(|row| row.get("value")).collect()))
 }
 
 async fn register_tenant_device(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Claims>,
     Json(input): Json<TenantDeviceInput>,
-) -> Result<(StatusCode,Json<Value>),ApiError> {
-    let tenant_id=tenant_id_for_user(&state.pool,&claims.sub).await?;
-    assert_tenant_owner_or_admin(&state.pool,&tenant_id,&claims.sub).await?;
-    let device_id=input.device_id.trim();
-    if device_id.is_empty() || device_id.len()>160 {
-        return Err(ApiError::BadRequest("A valid deviceId is required".to_string()));
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
+    assert_tenant_owner_or_admin(&state.pool, &tenant_id, &claims.sub).await?;
+    let device_id = input.device_id.trim();
+    if device_id.is_empty() || device_id.len() > 160 {
+        return Err(ApiError::BadRequest(
+            "A valid deviceId is required".to_string(),
+        ));
     }
-    let id=Uuid::new_v4().to_string();
+    let id = Uuid::new_v4().to_string();
     sqlx::query(
         r#"INSERT INTO "RegisteredDevice" (id,"tenantId","deviceId",label,role,active,"createdAt","updatedAt")
            VALUES ($1,$2,$3,$4,'CASHIER',true,NOW(),NOW())"#,
@@ -1793,22 +2008,30 @@ async fn register_tenant_device(
         tracing::warn!(error=%error,tenant_id,device_id,"device registration failed");
         ApiError::Conflict("Device could not be registered".to_string())
      })?;
-    Ok((StatusCode::CREATED,Json(json!({"id":id,"deviceId":device_id}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id":id,"deviceId":device_id})),
+    ))
 }
 
 async fn update_tenant_device(
     State(state): State<Arc<AppState>>,
     Path(device_id): Path<String>,
     Extension(claims): Extension<Claims>,
-) -> Result<Json<Value>,ApiError> {
-    let tenant_id=tenant_id_for_user(&state.pool,&claims.sub).await?;
-    assert_tenant_owner_or_admin(&state.pool,&tenant_id,&claims.sub).await?;
-    let row=sqlx::query(
+) -> Result<Json<Value>, ApiError> {
+    let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
+    assert_tenant_owner_or_admin(&state.pool, &tenant_id, &claims.sub).await?;
+    let row = sqlx::query(
         r#"UPDATE "RegisteredDevice" SET active=false,"updatedAt"=NOW()
            WHERE id=$1 AND "tenantId"=$2
            RETURNING json_build_object('id',id,'deviceId',"deviceId",'active',active) AS value"#,
-    ).bind(device_id).bind(tenant_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::Internal)?
-     .ok_or(ApiError::NotFound)?;
+    )
+    .bind(device_id)
+    .bind(tenant_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::NotFound)?;
     Ok(Json(row.get("value")))
 }
 
@@ -1847,10 +2070,14 @@ async fn add_tenant_admin(
                OR EXISTS(SELECT 1 FROM "TenantUser" WHERE "tenantId"=$1 AND "userId"=$2 AND active=true AND role='OWNER')"#,
         )
         .bind(&tenant_id).bind(&claims.sub).fetch_one(&state.pool).await.map_err(|_|ApiError::Internal)?;
-        if !is_owner { return Err(ApiError::Forbidden); }
+        if !is_owner {
+            return Err(ApiError::Forbidden);
+        }
     }
     if !matches!(role.as_str(), "OWNER" | "ADMIN" | "MANAGER" | "STAFF") {
-        return Err(ApiError::BadRequest("Role must be OWNER, ADMIN, MANAGER or STAFF".to_string()));
+        return Err(ApiError::BadRequest(
+            "Role must be OWNER, ADMIN, MANAGER or STAFF".to_string(),
+        ));
     }
     let user_role = sqlx::query_scalar::<_, String>(
         r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
@@ -1863,7 +2090,8 @@ async fn add_tenant_admin(
     .ok_or(ApiError::NotFound)?;
     if is_platform_admin(&user_role) || is_support_admin(&user_role) {
         return Err(ApiError::BadRequest(
-            "Platform administrator accounts cannot be assigned restaurant tenant roles".to_string(),
+            "Platform administrator accounts cannot be assigned restaurant tenant roles"
+                .to_string(),
         ));
     }
 
@@ -1897,11 +2125,19 @@ async fn add_tenant_admin(
             .map_err(|_| ApiError::Internal)?;
     }
     audit_in_transaction(
-        &mut tx,&claims.sub,"TENANT_MEMBER_UPSERTED","TenantUser",&input.user_id,
+        &mut tx,
+        &claims.sub,
+        "TENANT_MEMBER_UPSERTED",
+        "TenantUser",
+        &input.user_id,
         &json!({"tenantId":tenant_id,"role":role}),
-    ).await?;
+    )
+    .await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
-    Ok((StatusCode::CREATED,Json(json!({"tenantId":tenant_id,"userId":input.user_id,"role":role}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"tenantId":tenant_id,"userId":input.user_id,"role":role})),
+    ))
 }
 
 async fn list_tenant_features(
@@ -1909,7 +2145,9 @@ async fn list_tenant_features(
     Extension(claims): Extension<Claims>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
-    tenant_features_for_id(&state.pool, &tenant_id).await.map(Json)
+    tenant_features_for_id(&state.pool, &tenant_id)
+        .await
+        .map(Json)
 }
 
 async fn tenant_features_for_id(pool: &PgPool, tenant_id: &str) -> Result<Vec<Value>, ApiError> {
@@ -1981,7 +2219,9 @@ async fn tenant_features_for_id(pool: &PgPool, tenant_id: &str) -> Result<Vec<Va
             && schedule_enabled;
         let plan_enabled = plan_included;
         let tenant_denied = grant_effect.as_deref() == Some("DENY");
-        let enabled = global_enabled && !tenant_denied && (plan_enabled || grant_effect.as_deref() == Some("ALLOW"));
+        let enabled = global_enabled
+            && !tenant_denied
+            && (plan_enabled || grant_effect.as_deref() == Some("ALLOW"));
         let limit = grant_limit.or(plan_limit);
         let source = if tenant_denied {
             "TENANT_DENY"
@@ -2030,27 +2270,35 @@ async fn replace_tenant_feature_overrides(
     Extension(claims): Extension<Claims>,
     Json(input): Json<TenantFeatureOverrideInput>,
 ) -> Result<Json<Value>, ApiError> {
-    let tenant_exists = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#,
-    )
-    .bind(&tenant_id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|_| ApiError::Internal)?;
+    let tenant_exists =
+        sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#)
+            .bind(&tenant_id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|_| ApiError::Internal)?;
     if !tenant_exists {
         return Err(ApiError::NotFound);
     }
     for feature in &input.features {
         if !valid_feature_key(&feature.feature_key)
-            || !matches!(feature.effect.to_ascii_uppercase().as_str(), "ALLOW" | "DENY")
+            || !matches!(
+                feature.effect.to_ascii_uppercase().as_str(),
+                "ALLOW" | "DENY"
+            )
             || feature.limit_value.is_some_and(|value| value < 0)
         {
             return Err(ApiError::BadRequest("Each feature requires a valid featureKey, ALLOW/DENY effect and non-negative limitValue".to_string()));
         }
     }
     let mut seen = std::collections::HashSet::new();
-    if input.features.iter().any(|feature| !seen.insert(feature.feature_key.trim().to_ascii_lowercase())) {
-        return Err(ApiError::BadRequest("Feature keys must be unique per tenant".to_string()));
+    if input
+        .features
+        .iter()
+        .any(|feature| !seen.insert(feature.feature_key.trim().to_ascii_lowercase()))
+    {
+        return Err(ApiError::BadRequest(
+            "Feature keys must be unique per tenant".to_string(),
+        ));
     }
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
@@ -2078,7 +2326,9 @@ async fn replace_tenant_feature_overrides(
         &json!({"count":input.features.len(),"features":input.features.iter().map(|f| json!({"key":f.feature_key,"effect":f.effect,"limitValue":f.limit_value})).collect::<Vec<_>>()}),
     ).await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
-    Ok(Json(json!({"tenantId":tenant_id,"saved":input.features.len()})))
+    Ok(Json(
+        json!({"tenantId":tenant_id,"saved":input.features.len()}),
+    ))
 }
 
 async fn list_platform_feature_flags(
@@ -2106,7 +2356,9 @@ async fn create_platform_feature_flag(
     let key = input.key.trim().to_ascii_lowercase();
     let rollout = input.rollout_percentage.unwrap_or(100);
     if !valid_feature_key(&key) || !(0..=100).contains(&rollout) {
-        return Err(ApiError::BadRequest("A valid feature key and rolloutPercentage from 0 to 100 are required".to_string()));
+        return Err(ApiError::BadRequest(
+            "A valid feature key and rolloutPercentage from 0 to 100 are required".to_string(),
+        ));
     }
     let schedule = parse_schedule(input.scheduled_at.as_deref())?;
     let id = Uuid::new_v4().to_string();
@@ -2125,7 +2377,7 @@ async fn create_platform_feature_flag(
     audit_in_transaction(&mut tx,&claims.sub,"PLATFORM_FEATURE_FLAG_CREATED","PlatformFeatureFlag",&id,
         &json!({"key":key,"enabled":input.enabled,"killSwitch":input.kill_switch.unwrap_or(false),"rolloutPercentage":rollout,"scheduledAt":input.scheduled_at})).await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
-    Ok((StatusCode::CREATED,Json(json!({"id":id,"key":key}))))
+    Ok((StatusCode::CREATED, Json(json!({"id":id,"key":key}))))
 }
 
 async fn update_platform_feature_flag(
@@ -2134,8 +2386,13 @@ async fn update_platform_feature_flag(
     Extension(claims): Extension<Claims>,
     Json(input): Json<FeatureFlagPatch>,
 ) -> Result<Json<Value>, ApiError> {
-    if input.rollout_percentage.is_some_and(|value| !(0..=100).contains(&value)) {
-        return Err(ApiError::BadRequest("rolloutPercentage must be between 0 and 100".to_string()));
+    if input
+        .rollout_percentage
+        .is_some_and(|value| !(0..=100).contains(&value))
+    {
+        return Err(ApiError::BadRequest(
+            "rolloutPercentage must be between 0 and 100".to_string(),
+        ));
     }
     let schedule = parse_schedule(input.scheduled_at.as_deref())?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
@@ -2182,7 +2439,7 @@ async fn evaluate_platform_feature_flag(
     let scheduled: Option<chrono::NaiveDateTime> = row.get("scheduledAt");
     let subject_id = query.subject_id.unwrap_or_else(|| "global".to_string());
     let scheduled_active = scheduled.is_none_or(|value| value <= chrono::Utc::now().naive_utc());
-    let in_rollout = rollout_bucket(&key,&subject_id) < rollout.clamp(0,100) as u8;
+    let in_rollout = rollout_bucket(&key, &subject_id) < rollout.clamp(0, 100) as u8;
     let active = enabled && !kill && scheduled_active && in_rollout;
     Ok(Json(json!({
         "key":key,"subjectId":subject_id,"enabled":active,
@@ -2192,9 +2449,7 @@ async fn evaluate_platform_feature_flag(
     })))
 }
 
-async fn platform_admins(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<Value>>, ApiError> {
+async fn platform_admins(State(state): State<Arc<AppState>>) -> Result<Json<Vec<Value>>, ApiError> {
     let rows = sqlx::query(
         r#"SELECT json_build_object('id',u.id,'name',u.name,'email',u.email,
              'role',r.name,'active',u.active,'lastLoginAt',u."lastLoginAt") AS value
@@ -2221,23 +2476,22 @@ async fn set_platform_admin(
         role_normalized.as_str(),
         "platform owner" | "platform admin" | "platform support admin"
     ) {
-        return Err(ApiError::BadRequest("Role must be Platform Owner, Platform Admin or Platform Support Admin".to_string()));
+        return Err(ApiError::BadRequest(
+            "Role must be Platform Owner, Platform Admin or Platform Support Admin".to_string(),
+        ));
     }
-    if !is_platform_owner(&claims.role)
-        && role_normalized != "platform support admin"
-    {
+    if !is_platform_owner(&claims.role) && role_normalized != "platform support admin" {
         return Err(ApiError::Forbidden);
     }
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
-    let role_id = sqlx::query_scalar::<_, String>(
-        r#"SELECT id FROM "Role" WHERE lower(name)=lower($1)"#,
-    )
-    .bind(role_name)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| ApiError::Internal)?
-    .ok_or(ApiError::NotFound)?;
+    let role_id =
+        sqlx::query_scalar::<_, String>(r#"SELECT id FROM "Role" WHERE lower(name)=lower($1)"#)
+            .bind(role_name)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| ApiError::Internal)?
+            .ok_or(ApiError::NotFound)?;
     let current_role = sqlx::query_scalar::<_, String>(
         r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
            WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL"#,
@@ -2262,16 +2516,26 @@ async fn set_platform_admin(
         .await
         .map_err(|_| ApiError::Internal)?;
         if owner_count <= 1 {
-            return Err(ApiError::Conflict("The last active Platform Owner cannot be demoted or removed.".to_string()));
+            return Err(ApiError::Conflict(
+                "The last active Platform Owner cannot be demoted or removed.".to_string(),
+            ));
         }
     }
     sqlx::query(r#"UPDATE "User" SET "roleId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
-        .bind(&role_id).bind(&input.user_id)
-        .execute(&mut *tx).await.map_err(|_| ApiError::Internal)?;
+        .bind(&role_id)
+        .bind(&input.user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
     audit_in_transaction(
-        &mut tx,&claims.sub,"PLATFORM_ADMIN_ROLE_ASSIGNED","User",&input.user_id,
+        &mut tx,
+        &claims.sub,
+        "PLATFORM_ADMIN_ROLE_ASSIGNED",
+        "User",
+        &input.user_id,
         &json!({"role":role_name}),
-    ).await?;
+    )
+    .await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(json!({"userId":input.user_id,"role":role_name})))
 }
@@ -2300,23 +2564,35 @@ async fn assign_tenant_admin_member(
     Json(input): Json<TenantMemberInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let role = input.role.trim().to_ascii_uppercase();
-    if !matches!(role.as_str(),"OWNER"|"ADMIN"|"MANAGER"|"STAFF") {
-        return Err(ApiError::BadRequest("Role must be OWNER, ADMIN, MANAGER or STAFF".to_string()));
+    if !matches!(role.as_str(), "OWNER" | "ADMIN" | "MANAGER" | "STAFF") {
+        return Err(ApiError::BadRequest(
+            "Role must be OWNER, ADMIN, MANAGER or STAFF".to_string(),
+        ));
     }
-    let exists = sqlx::query_scalar::<_,bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#,
-    ).bind(&tenant_id).fetch_one(&state.pool).await.map_err(|_|ApiError::Internal)?;
-    if !exists { return Err(ApiError::NotFound); }
+    let exists =
+        sqlx::query_scalar::<_, bool>(r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#)
+            .bind(&tenant_id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|_| ApiError::Internal)?;
+    if !exists {
+        return Err(ApiError::NotFound);
+    }
 
-    let mut tx=state.pool.begin().await.map_err(|_|ApiError::Internal)?;
-    let user_role=sqlx::query_scalar::<_,String>(
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+    let user_role = sqlx::query_scalar::<_, String>(
         r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
            WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL"#,
-    ).bind(&input.user_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
-      .ok_or(ApiError::NotFound)?;
+    )
+    .bind(&input.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::NotFound)?;
     if is_platform_admin(&user_role) || is_support_admin(&user_role) {
         return Err(ApiError::BadRequest(
-            "Platform administrator accounts cannot be assigned restaurant tenant roles".to_string(),
+            "Platform administrator accounts cannot be assigned restaurant tenant roles"
+                .to_string(),
         ));
     }
     sqlx::query(
@@ -2324,20 +2600,40 @@ async fn assign_tenant_admin_member(
            VALUES ($1,$2,$3,$4,true,NOW(),NOW())
            ON CONFLICT ("tenantId","userId") DO UPDATE
              SET role=EXCLUDED.role,active=true,"updatedAt"=NOW()"#,
-    ).bind(Uuid::new_v4().to_string()).bind(&tenant_id).bind(&input.user_id).bind(&role)
-     .execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
-    if role=="OWNER" {
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&tenant_id)
+    .bind(&input.user_id)
+    .bind(&role)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    if role == "OWNER" {
         sqlx::query(r#"UPDATE "Tenant" SET "ownerUserId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
-            .bind(&input.user_id).bind(&tenant_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+            .bind(&input.user_id)
+            .bind(&tenant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| ApiError::Internal)?;
     }
-    if matches!(role.as_str(),"OWNER"|"ADMIN") {
+    if matches!(role.as_str(), "OWNER" | "ADMIN") {
         sqlx::query(r#"UPDATE "User" SET "roleId"=(SELECT id FROM "Role" WHERE lower(name)='tenant admin'),"updatedAt"=NOW() WHERE id=$1"#)
             .bind(&input.user_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
     }
-    audit_in_transaction(&mut tx,&claims.sub,"TENANT_MEMBER_ASSIGNED","TenantUser",&input.user_id,
-        &json!({"tenantId":tenant_id,"role":role})).await?;
-    tx.commit().await.map_err(|_|ApiError::Internal)?;
-    Ok((StatusCode::CREATED,Json(json!({"tenantId":tenant_id,"userId":input.user_id,"role":role}))))
+    audit_in_transaction(
+        &mut tx,
+        &claims.sub,
+        "TENANT_MEMBER_ASSIGNED",
+        "TenantUser",
+        &input.user_id,
+        &json!({"tenantId":tenant_id,"role":role}),
+    )
+    .await?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"tenantId":tenant_id,"userId":input.user_id,"role":role})),
+    ))
 }
 
 async fn update_tenant_status(
@@ -2347,19 +2643,33 @@ async fn update_tenant_status(
     Json(input): Json<TenantStatusInput>,
 ) -> Result<Json<Value>, ApiError> {
     let status = input.status.trim().to_ascii_uppercase();
-    if !matches!(status.as_str(),"ACTIVE"|"SUSPENDED"|"CANCELLED") {
-        return Err(ApiError::BadRequest("Status must be ACTIVE, SUSPENDED or CANCELLED".to_string()));
+    if !matches!(status.as_str(), "ACTIVE" | "SUSPENDED" | "CANCELLED") {
+        return Err(ApiError::BadRequest(
+            "Status must be ACTIVE, SUSPENDED or CANCELLED".to_string(),
+        ));
     }
-    let mut tx=state.pool.begin().await.map_err(|_|ApiError::Internal)?;
-    let row=sqlx::query(
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+    let row = sqlx::query(
         r#"UPDATE "Tenant" SET status=$1,"updatedAt"=NOW()
            WHERE id=$2
            RETURNING json_build_object('id',id,'slug',slug,'name',name,'status',status) AS value"#,
-    ).bind(&status).bind(&tenant_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
-     .ok_or(ApiError::NotFound)?;
-    audit_in_transaction(&mut tx,&claims.sub,"TENANT_STATUS_CHANGED","Tenant",&tenant_id,
-        &json!({"status":status})).await?;
-    tx.commit().await.map_err(|_|ApiError::Internal)?;
+    )
+    .bind(&status)
+    .bind(&tenant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::NotFound)?;
+    audit_in_transaction(
+        &mut tx,
+        &claims.sub,
+        "TENANT_STATUS_CHANGED",
+        "Tenant",
+        &tenant_id,
+        &json!({"status":status}),
+    )
+    .await?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(row.get("value")))
 }
 
@@ -2384,24 +2694,69 @@ async fn list_platform_overview(
 fn app(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/v1/platform/overview", get(list_platform_overview))
-        .route("/api/v1/platform/admins", get(platform_admins).post(set_platform_admin))
-        .route("/api/v1/platform/feature-flags", get(list_platform_feature_flags).post(create_platform_feature_flag))
-        .route("/api/v1/platform/feature-flags/:id", axum::routing::patch(update_platform_feature_flag))
-        .route("/api/v1/platform/feature-flags/:key/evaluate", get(evaluate_platform_feature_flag))
-        .route("/api/v1/tenant/me", get(tenant_me).patch(update_tenant_profile))
+        .route(
+            "/api/v1/platform/admins",
+            get(platform_admins).post(set_platform_admin),
+        )
+        .route(
+            "/api/v1/platform/feature-flags",
+            get(list_platform_feature_flags).post(create_platform_feature_flag),
+        )
+        .route(
+            "/api/v1/platform/feature-flags/:id",
+            axum::routing::patch(update_platform_feature_flag),
+        )
+        .route(
+            "/api/v1/platform/feature-flags/:key/evaluate",
+            get(evaluate_platform_feature_flag),
+        )
+        .route(
+            "/api/v1/tenant/me",
+            get(tenant_me).patch(update_tenant_profile),
+        )
         .route("/api/v1/tenant/me/tenants", get(list_my_tenants))
         .route("/api/v1/tenant/me/overview", get(tenant_overview))
-        .route("/api/v1/tenant/me/branches", get(tenant_me_branches).post(create_tenant_branch))
-        .route("/api/v1/tenant/me/admins", get(tenant_admins).post(add_tenant_admin))
-        .route("/api/v1/tenant/me/staff", get(tenant_me_staff).post(upsert_tenant_staff))
-        .route("/api/v1/tenant/me/staff/:user_id", axum::routing::patch(patch_tenant_staff))
-        .route("/api/v1/tenant/me/devices", get(tenant_me_devices).post(register_tenant_device))
-        .route("/api/v1/tenant/me/devices/:device_id", axum::routing::delete(update_tenant_device))
+        .route(
+            "/api/v1/tenant/me/branches",
+            get(tenant_me_branches).post(create_tenant_branch),
+        )
+        .route(
+            "/api/v1/tenant/me/admins",
+            get(tenant_admins).post(add_tenant_admin),
+        )
+        .route(
+            "/api/v1/tenant/me/staff",
+            get(tenant_me_staff).post(upsert_tenant_staff),
+        )
+        .route(
+            "/api/v1/tenant/me/staff/:user_id",
+            axum::routing::patch(patch_tenant_staff),
+        )
+        .route(
+            "/api/v1/tenant/me/devices",
+            get(tenant_me_devices).post(register_tenant_device),
+        )
+        .route(
+            "/api/v1/tenant/me/devices/:device_id",
+            axum::routing::delete(update_tenant_device),
+        )
         .route("/api/v1/tenant/me/features", get(list_tenant_features))
-        .route("/api/v1/tenants/:id/admins", get(tenant_admin_members).post(assign_tenant_admin_member))
-        .route("/api/v1/tenants/:id/status", axum::routing::patch(update_tenant_status))
-        .route("/api/v1/tenants/:id/feature-overrides", get(list_tenant_feature_overrides).put(replace_tenant_feature_overrides))
-        .route("/api/v1/tenants/:id/features/effective", get(effective_tenant_features))
+        .route(
+            "/api/v1/tenants/:id/admins",
+            get(tenant_admin_members).post(assign_tenant_admin_member),
+        )
+        .route(
+            "/api/v1/tenants/:id/status",
+            axum::routing::patch(update_tenant_status),
+        )
+        .route(
+            "/api/v1/tenants/:id/feature-overrides",
+            get(list_tenant_feature_overrides).put(replace_tenant_feature_overrides),
+        )
+        .route(
+            "/api/v1/tenants/:id/features/effective",
+            get(effective_tenant_features),
+        )
         .route(
             "/health",
             get(|| async { Json(json!({"status":"ok","service":"platform"})) }),
@@ -2491,7 +2846,10 @@ fn app(state: Arc<AppState>) -> Router {
             "/api/v1/automation/runs/:id/retry",
             axum::routing::post(retry_run),
         )
-        .layer(middleware::from_fn_with_state(state.clone(), platform_authorization))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            platform_authorization,
+        ))
         .with_state(state)
 }
 
@@ -2523,7 +2881,6 @@ async fn main() {
 async fn shutdown() {
     let _ = tokio::signal::ctrl_c().await;
 }
-
 
 #[cfg(test)]
 mod governance_tests {

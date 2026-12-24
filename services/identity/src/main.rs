@@ -302,8 +302,8 @@ const ROLE_JSON: &str = r#"SELECT json_build_object('id', r.id, 'name', r.name, 
 async fn list_roles(State(state): State<Arc<AppState>>) -> Result<Json<Vec<Value>>, ApiError> {
     let rows = sqlx::query(&format!("{ROLE_JSON} ORDER BY r.name"))
         .fetch_all(&state.pool)
-    .await
-    .map_err(|_| ApiError::Internal)?;
+        .await
+        .map_err(|_| ApiError::Internal)?;
     Ok(Json(rows.into_iter().map(|row| row.get("value")).collect()))
 }
 
@@ -475,11 +475,13 @@ async fn clock_in(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ClockInInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let open: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Attendance" WHERE "userId"=$1 AND "clockOut" IS NULL)"#)
-        .bind(req.user_id.trim())
-        .fetch_one(&state.pool)
-        .await
-        .map_err(|_| ApiError::Internal)?;
+    let open: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS(SELECT 1 FROM "Attendance" WHERE "userId"=$1 AND "clockOut" IS NULL)"#,
+    )
+    .bind(req.user_id.trim())
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
     if open {
         return Err(ApiError::Conflict("Attendance already open".to_string()));
     }
@@ -497,11 +499,13 @@ async fn clock_out(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let r = sqlx::query(r#"UPDATE "Attendance" SET "clockOut"=NOW() WHERE id=$1 AND "clockOut" IS NULL"#)
-        .bind(&id)
-        .execute(&state.pool)
-        .await
-        .map_err(|_| ApiError::Internal)?;
+    let r = sqlx::query(
+        r#"UPDATE "Attendance" SET "clockOut"=NOW() WHERE id=$1 AND "clockOut" IS NULL"#,
+    )
+    .bind(&id)
+    .execute(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
     if r.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
@@ -523,7 +527,9 @@ struct UserInput {
 }
 
 fn clean(value: Option<String>) -> Option<String> {
-    value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+    value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 async fn email_taken(pool: &PgPool, email: &str, id: Option<&str>) -> Result<bool, ApiError> {
@@ -546,12 +552,13 @@ async fn create_user(
     require_role_manager(&claims)?;
     let name = clean(req.name).ok_or_else(|| ApiError::BadRequest("Name required".into()))?;
     let email = clean(req.email).ok_or_else(|| ApiError::BadRequest("Email required".into()))?;
-    let password = clean(req.password)
-        .ok_or_else(|| ApiError::BadRequest("Password required".into()))?;
-    let role_id = clean(req.role_id)
-        .ok_or_else(|| ApiError::BadRequest("Role required".into()))?;
+    let password =
+        clean(req.password).ok_or_else(|| ApiError::BadRequest("Password required".into()))?;
+    let role_id = clean(req.role_id).ok_or_else(|| ApiError::BadRequest("Role required".into()))?;
     if email_taken(&state.pool, &email, None).await? {
-        return Err(ApiError::Conflict(format!("Email '{email}' already exists")));
+        return Err(ApiError::Conflict(format!(
+            "Email '{email}' already exists"
+        )));
     }
     let hash = bcrypt::hash(&password, bcrypt::DEFAULT_COST).map_err(|_| ApiError::Internal)?;
     let id = Uuid::new_v4().to_string();
@@ -572,7 +579,10 @@ async fn create_user(
     .await
     .map_err(|_| ApiError::Internal)?;
     record_audit(&state.pool, &claims, "User", "CREATE", &id, &email).await;
-    Ok((StatusCode::CREATED, Json(fetch_user_json(&state.pool, &id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(fetch_user_json(&state.pool, &id).await?),
+    ))
 }
 
 async fn update_user(
@@ -585,11 +595,15 @@ async fn update_user(
     let email = clean(req.email);
     if let Some(value) = &email {
         if email_taken(&state.pool, value, Some(&id)).await? {
-            return Err(ApiError::Conflict(format!("Email '{value}' already exists")));
+            return Err(ApiError::Conflict(format!(
+                "Email '{value}' already exists"
+            )));
         }
     }
     let hash = match clean(req.password) {
-        Some(password) => Some(bcrypt::hash(&password, bcrypt::DEFAULT_COST).map_err(|_| ApiError::Internal)?),
+        Some(password) => {
+            Some(bcrypt::hash(&password, bcrypt::DEFAULT_COST).map_err(|_| ApiError::Internal)?)
+        }
         None => None,
     };
     let salary = req.monthly_salary.map(|value| format!("{value:.2}"));
@@ -643,7 +657,10 @@ fn can_manage_roles(claims: &Claims) -> bool {
     matches!(
         claims.role_id.as_str(),
         "role-super-admin" | "role-superadmin" | "role_superadmin_001" | "1000"
-    ) || matches!(name.as_str(), "super admin" | "superadmin" | "admin" | "owner")
+    ) || matches!(
+        name.as_str(),
+        "super admin" | "superadmin" | "admin" | "owner"
+    )
 }
 
 fn require_role_manager(claims: &Claims) -> Result<(), ApiError> {
@@ -729,7 +746,10 @@ async fn create_role(
     .await
     .map_err(|_| ApiError::Internal)?;
     record_audit(&state.pool, &claims, "Role", "CREATE", &id, name).await;
-    Ok((StatusCode::CREATED, Json(fetch_role(&state.pool, &id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(fetch_role(&state.pool, &id).await?),
+    ))
 }
 
 async fn update_role(
@@ -744,20 +764,24 @@ async fn update_role(
         return Err(ApiError::BadRequest("Role name required".to_string()));
     }
     let current = fetch_role(&state.pool, &id).await?;
-    let current_name = current.get("name").and_then(Value::as_str).unwrap_or_default();
+    let current_name = current
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if is_protected_role(current_name) && !is_protected_role(name) {
         return Err(ApiError::Forbidden);
     }
     if role_name_taken(&state.pool, name, Some(&id)).await? {
         return Err(ApiError::Conflict(format!("Role '{name}' already exists")));
     }
-    let r = sqlx::query(r#"UPDATE "Role" SET name=$1,description=$2,"updatedAt"=NOW() WHERE id=$3"#)
-        .bind(name)
-        .bind(req.description.as_deref().map(str::trim))
-        .bind(&id)
-        .execute(&state.pool)
-        .await
-        .map_err(|_| ApiError::Internal)?;
+    let r =
+        sqlx::query(r#"UPDATE "Role" SET name=$1,description=$2,"updatedAt"=NOW() WHERE id=$3"#)
+            .bind(name)
+            .bind(req.description.as_deref().map(str::trim))
+            .bind(&id)
+            .execute(&state.pool)
+            .await
+            .map_err(|_| ApiError::Internal)?;
     if r.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
@@ -897,7 +921,9 @@ fn rand_u32() -> u32 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
-    std::process::id().wrapping_mul(2654435761).wrapping_add(nanos)
+    std::process::id()
+        .wrapping_mul(2654435761)
+        .wrapping_add(nanos)
 }
 
 #[derive(Deserialize)]
@@ -993,9 +1019,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/v1/roles", get(list_roles).post(create_role))
         .route(
             "/api/v1/roles/:id",
-            get(get_role)
-                .put(update_role)
-                .delete(delete_role),
+            get(get_role).put(update_role).delete(delete_role),
         )
         .route(
             "/api/v1/roles/:id/permissions",

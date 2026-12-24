@@ -194,7 +194,9 @@ async fn create_connection(
     Json(req): Json<ConnectionInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     if req.provider.trim().is_empty() || req.display_name.trim().is_empty() {
-        return Err(ApiError::BadRequest("Provider and displayName required".to_string()));
+        return Err(ApiError::BadRequest(
+            "Provider and displayName required".to_string(),
+        ));
     }
     let branch = caller_branch(&state.pool, &headers).await?;
     let id = Uuid::new_v4().to_string();
@@ -274,15 +276,16 @@ async fn sync_connection(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let existing = sqlx::query(r#"SELECT provider,"branchId" FROM "IntegrationConnection" WHERE id=$1"#)
-        .bind(&id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|error| {
-            tracing::error!(error=%error, "connection lookup failed");
-            ApiError::Internal
-        })?
-        .ok_or(ApiError::NotFound)?;
+    let existing =
+        sqlx::query(r#"SELECT provider,"branchId" FROM "IntegrationConnection" WHERE id=$1"#)
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|error| {
+                tracing::error!(error=%error, "connection lookup failed");
+                ApiError::Internal
+            })?
+            .ok_or(ApiError::NotFound)?;
     let provider: String = existing.get("provider");
     let branch: Option<String> = existing.get("branchId");
     let log_id = Uuid::new_v4().to_string();

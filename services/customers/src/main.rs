@@ -164,16 +164,29 @@ async fn loyalty(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
     let kind = if redeem { "REDEEM" } else { "EARN" };
     if redeem {
-        let current: f64 = sqlx::query_scalar(r#"SELECT "loyaltyPoints"::float8 FROM "Customer" WHERE id=$1"#)
-            .bind(&id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::Internal)?
-            .ok_or(ApiError::NotFound)?;
+        let current: f64 =
+            sqlx::query_scalar(r#"SELECT "loyaltyPoints"::float8 FROM "Customer" WHERE id=$1"#)
+                .bind(&id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| ApiError::Internal)?
+                .ok_or(ApiError::NotFound)?;
         if current + f64::EPSILON < req.points {
-            return Err(ApiError::BadRequest("Not enough loyalty points".to_string()));
+            return Err(ApiError::BadRequest(
+                "Not enough loyalty points".to_string(),
+            ));
         }
     }
-    sqlx::query(r#"INSERT INTO "LoyaltyTransaction" (id,"customerId",points,type) VALUES ($1,$2,$3,$4)"#)
-        .bind(Uuid::new_v4().to_string()).bind(&id).bind(req.points).bind(kind)
-        .execute(&mut *tx).await.map_err(|_| ApiError::Internal)?;
+    sqlx::query(
+        r#"INSERT INTO "LoyaltyTransaction" (id,"customerId",points,type) VALUES ($1,$2,$3,$4)"#,
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&id)
+    .bind(req.points)
+    .bind(kind)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::Internal)?;
     let delta = if redeem { -req.points } else { req.points };
     sqlx::query(r#"UPDATE "Customer" SET "loyaltyPoints"=GREATEST("loyaltyPoints"+$1,0),"updatedAt"=NOW() WHERE id=$2"#)
         .bind(delta).bind(&id).execute(&mut *tx).await.map_err(|_| ApiError::Internal)?;
@@ -345,11 +358,13 @@ mod tests {
 
     #[test]
     fn web_loyalty_and_customer_fields_are_accepted() {
-        let loyalty: LoyaltyInput = serde_json::from_value(json!({ "points": 10, "type": "REDEEM" })).unwrap();
+        let loyalty: LoyaltyInput =
+            serde_json::from_value(json!({ "points": 10, "type": "REDEEM" })).unwrap();
         assert_eq!(loyalty.loyalty_type.as_deref(), Some("REDEEM"));
         let customer: CustomerInput = serde_json::from_value(json!({
             "name": "A", "phone": "1", "email": "a@b.c", "address": "Street 1"
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(customer.address.as_deref(), Some("Street 1"));
     }
 
