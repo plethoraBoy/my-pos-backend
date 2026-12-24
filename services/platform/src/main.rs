@@ -571,7 +571,7 @@ async fn create_tenant(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::Internal)?;
-        sqlx::query(r#"UPDATE "User" SET "roleId"='role-tenant-admin',"updatedAt"=NOW() WHERE id=$1"#)
+        sqlx::query(r#"UPDATE "User" SET "roleId"=(SELECT id FROM "Role" WHERE lower(name)='tenant admin'),"updatedAt"=NOW() WHERE id=$1"#)
             .bind(owner_id)
             .execute(&mut *tx)
             .await
@@ -1890,7 +1890,7 @@ async fn add_tenant_admin(
             .map_err(|_| ApiError::Internal)?;
     }
     if matches!(role.as_str(), "OWNER" | "ADMIN") {
-        sqlx::query(r#"UPDATE "User" SET "roleId"='role-tenant-admin',"updatedAt"=NOW() WHERE id=$1"#)
+        sqlx::query(r#"UPDATE "User" SET "roleId"=(SELECT id FROM "Role" WHERE lower(name)='tenant admin'),"updatedAt"=NOW() WHERE id=$1"#)
             .bind(&input.user_id)
             .execute(&mut *tx)
             .await
@@ -2331,7 +2331,7 @@ async fn assign_tenant_admin_member(
             .bind(&input.user_id).bind(&tenant_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
     }
     if matches!(role.as_str(),"OWNER"|"ADMIN") {
-        sqlx::query(r#"UPDATE "User" SET "roleId"='role-tenant-admin',"updatedAt"=NOW() WHERE id=$1"#)
+        sqlx::query(r#"UPDATE "User" SET "roleId"=(SELECT id FROM "Role" WHERE lower(name)='tenant admin'),"updatedAt"=NOW() WHERE id=$1"#)
             .bind(&input.user_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
     }
     audit_in_transaction(&mut tx,&claims.sub,"TENANT_MEMBER_ASSIGNED","TenantUser",&input.user_id,
