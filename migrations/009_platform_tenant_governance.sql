@@ -64,24 +64,30 @@ INSERT INTO "Permission" (id,"key",label) VALUES
 ON CONFLICT ("key") DO NOTHING;
 
 INSERT INTO "RolePermission" ("roleId","permissionId")
-SELECT 'role-platform-owner',p.id FROM "Permission" p
-WHERE p."key" LIKE 'platform.%'
+SELECT role_row.id,p.id
+FROM "Role" role_row CROSS JOIN "Permission" p
+WHERE lower(role_row.name)='platform owner' AND p."key" LIKE 'platform.%'
 ON CONFLICT ("roleId","permissionId") DO NOTHING;
 
 INSERT INTO "RolePermission" ("roleId","permissionId")
-SELECT 'role-platform-admin',p.id FROM "Permission" p
-WHERE p."key" IN ('platform.view','platform.manage','platform.tenants.manage','platform.features.manage','platform.audit.view')
+SELECT role_row.id,p.id
+FROM "Role" role_row CROSS JOIN "Permission" p
+WHERE lower(role_row.name)='platform admin'
+  AND p."key" IN ('platform.view','platform.manage','platform.tenants.manage','platform.features.manage','platform.audit.view')
 ON CONFLICT ("roleId","permissionId") DO NOTHING;
 
 INSERT INTO "RolePermission" ("roleId","permissionId")
-SELECT 'role-platform-support-admin',p.id FROM "Permission" p
-WHERE p."key" IN ('platform.view','platform.audit.view')
+SELECT role_row.id,p.id
+FROM "Role" role_row CROSS JOIN "Permission" p
+WHERE lower(role_row.name)='platform support admin'
+  AND p."key" IN ('platform.view','platform.audit.view')
 ON CONFLICT ("roleId","permissionId") DO NOTHING;
 
 -- Tenant Admin starts with the established Restaurant Owner permission set.
 INSERT INTO "RolePermission" ("roleId","permissionId")
-SELECT 'role-tenant-admin',rp."permissionId"
-FROM "RolePermission" rp WHERE rp."roleId"='role-owner'
+SELECT tenant_role.id,rp."permissionId"
+FROM "Role" tenant_role CROSS JOIN "RolePermission" rp
+WHERE lower(tenant_role.name)='tenant admin' AND rp."roleId"='role-owner'
 ON CONFLICT ("roleId","permissionId") DO NOTHING;
 
 -- Backfill known one-restaurant tenants by exact restaurant name, plus the
