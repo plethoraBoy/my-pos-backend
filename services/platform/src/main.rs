@@ -522,6 +522,11 @@ async fn create_tenant(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::Internal)?;
+        sqlx::query(r#"UPDATE "User" SET "roleId"='role-tenant-admin',"updatedAt"=NOW() WHERE id=$1"#)
+            .bind(owner_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| ApiError::Internal)?;
     }
 
     audit_in_transaction(
@@ -1098,14 +1103,8 @@ async fn user_has_tenant_access(
             FROM "Tenant" t
             LEFT JOIN "TenantUser" tu
                 ON tu."tenantId"=t.id AND tu."userId"=$1 AND tu.active=true
-            LEFT JOIN "TenantBranch" tb ON tb."tenantId"=t.id
-            LEFT JOIN "User" u ON u.id=$1 AND u.active=true AND u."deletedAt" IS NULL
             WHERE t.status NOT IN ('SUSPENDED','CANCELLED','DELETED')
-              AND (
-                t."ownerUserId"=$1
-                OR tu.id IS NOT NULL
-                OR (u."branchId" IS NOT NULL AND tb."branchId"=u."branchId")
-              )
+              AND (t."ownerUserId"=$1 OR tu.id IS NOT NULL)
               AND (
                 NOT $2
                 OR t."ownerUserId"=$1
@@ -1314,11 +1313,8 @@ async fn list_my_tenants(
            ) AS value
            FROM "Tenant" t
            LEFT JOIN "TenantUser" tu ON tu."tenantId"=t.id AND tu."userId"=$1 AND tu.active=true
-           LEFT JOIN "TenantBranch" tb ON tb."tenantId"=t.id
-           LEFT JOIN "User" u ON u.id=$1
            WHERE t.status NOT IN ('SUSPENDED','CANCELLED','DELETED')
-             AND (t."ownerUserId"=$1 OR tu.id IS NOT NULL
-                  OR (u."branchId" IS NOT NULL AND tb."branchId"=u."branchId"))
+             AND (t."ownerUserId"=$1 OR tu.id IS NOT NULL)
            GROUP BY t.id,tu.role
            ORDER BY t.name"#,
     )
@@ -1568,9 +1564,25 @@ async fn upsert_tenant_staff(
              SET role=EXCLUDED.role,active=true,"updatedAt"=NOW()"#,
     ).bind(Uuid::new_v4().to_string()).bind(&tenant_id).bind(&input.user_id).bind(&role)
      .execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
-    sqlx::query(r#"UPDATE "User" SET "branchId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
-        .bind(&input.branch_id).bind(&input.user_id)
+    let global_role = match role.as_str() {
+        "MANAGER" => Some("Branch Manager"),
+        "CASHIER" => Some("Cashier"),
+        "WAITER" => Some("Waiter"),
+        "KITCHEN" => Some("Kitchen Staff"),
+        "INVENTORY" => Some("Inventory Manager"),
+        _ => None,
+    };
+    if let Some(global_role) = global_role {
+        sqlx::query(
+            r#"UPDATE "User" SET "branchId"=$1,"roleId"=(SELECT id FROM "Role" WHERE name=$2),"updatedAt"=NOW() WHERE id=$3"#,
+        )
+        .bind(&input.branch_id).bind(global_role).bind(&input.user_id)
         .execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+    } else {
+        sqlx::query(r#"UPDATE "User" SET "branchId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
+            .bind(&input.branch_id).bind(&input.user_id)
+            .execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+    }
     audit_in_transaction(&mut tx,&claims.sub,"TENANT_STAFF_ASSIGNED","TenantUser",&input.user_id,
         &json!({"tenantId":tenant_id,"branchId":input.branch_id,"role":role})).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;
@@ -1740,6 +1752,13 @@ async fn add_tenant_admin(
             .await
             .map_err(|_| ApiError::Internal)?;
     }
+    if matches!(role.as_str(), "OWNER" | "ADMIN") {
+        sqlx::query(r#"UPDATE "User" SET "roleId"='role-tenant-admin',"updatedAt"=NOW() WHERE id=$1"#)
+            .bind(&input.user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| ApiError::Internal)?;
+    }
     audit_in_transaction(
         &mut tx,&claims.sub,"TENANT_MEMBER_UPSERTED","TenantUser",&input.user_id,
         &json!({"tenantId":tenant_id,"role":role}),
@@ -1815,7 +1834,10 @@ async fn tenant_features_for_id(pool: &PgPool, tenant_id: &str) -> Result<Vec<Va
 
         let rollout = rollout_percentage.unwrap_or(100).clamp(0, 100) as u8;
         let rollout_enabled = rollout_bucket(&key, tenant_id) < rollout;
-        let schedule_enabled = scheduled_at.is_none_or(|schedule| schedule <= now);
+        let schedule_enabled = match scheduled_at {
+            None => true,
+            Some(schedule) => schedule <= now,
+        };
         let global_enabled = flag_enabled.unwrap_or(true)
             && !kill_switch.unwrap_or(false)
             && rollout_enabled
@@ -2138,6 +2160,10 @@ async fn assign_tenant_admin_member(
         sqlx::query(r#"UPDATE "Tenant" SET "ownerUserId"=$1,"updatedAt"=NOW() WHERE id=$2"#)
             .bind(&input.user_id).bind(&tenant_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
     }
+    if matches!(role.as_str(),"OWNER"|"ADMIN") {
+        sqlx::query(r#"UPDATE "User" SET "roleId"='role-tenant-admin',"updatedAt"=NOW() WHERE id=$1"#)
+            .bind(&input.user_id).execute(&mut *tx).await.map_err(|_|ApiError::Internal)?;
+    }
     audit_in_transaction(&mut tx,&claims.sub,"TENANT_MEMBER_ASSIGNED","TenantUser",&input.user_id,
         &json!({"tenantId":tenant_id,"role":role})).await?;
     tx.commit().await.map_err(|_|ApiError::Internal)?;
@@ -2326,4 +2352,41 @@ async fn main() {
 
 async fn shutdown() {
     let _ = tokio::signal::ctrl_c().await;
+}
+
+
+#[cfg(test)]
+mod governance_tests {
+    use super::*;
+
+    #[test]
+    fn provider_roles_are_distinct_from_tenant_roles() {
+        assert!(is_platform_owner("Platform Owner"));
+        assert!(is_platform_owner("Super Admin"));
+        assert!(is_platform_admin("Platform Admin"));
+        assert!(is_support_admin("Platform Support Admin"));
+        assert!(!is_platform_admin("Restaurant Owner"));
+        assert!(is_tenant_role("Tenant Admin"));
+        assert!(!is_tenant_role("Platform Support Admin"));
+    }
+
+    #[test]
+    fn rollout_assignment_is_stable_and_bounded() {
+        let first = rollout_bucket("orders.new-flow", "tenant-skyview");
+        assert_eq!(first, rollout_bucket("orders.new-flow", "tenant-skyview"));
+        assert!(first < 100);
+        assert_ne!(
+            rollout_bucket("orders.new-flow", "tenant-skyview"),
+            rollout_bucket("reports.export", "tenant-skyview")
+        );
+    }
+
+    #[test]
+    fn feature_key_validation_rejects_empty_segments() {
+        assert!(valid_feature_key("orders.create"));
+        assert!(valid_feature_key("reports_export"));
+        assert!(!valid_feature_key("orders..create"));
+        assert!(!valid_feature_key("../secret"));
+        assert!(!valid_feature_key(""));
+    }
 }
