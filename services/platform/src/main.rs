@@ -157,6 +157,10 @@ struct TenantMemberInput {
 struct TenantProfilePatch {
     name: Option<String>,
     billing_email: Option<String>,
+    address: Option<String>,
+    phone: Option<String>,
+    email: Option<String>,
+    gstin: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -461,7 +465,8 @@ async fn create_tenant(
         req.branch_ids.clone()
     };
 
-    for branch_id in branch_ids {
+    let branch_count = branch_ids.len();
+    for branch_id in &branch_ids {
         sqlx::query(
             r#"INSERT INTO "TenantBranch" (id,"tenantId","branchId","createdAt")
                VALUES ($1,$2,$3,NOW()) ON CONFLICT ("tenantId","branchId") DO NOTHING"#,
@@ -496,7 +501,7 @@ async fn create_tenant(
 
     Ok((StatusCode::CREATED, Json(json!({
         "id":tenant_id,"slug":slug,"name":name,"status":"ACTIVE",
-        "restaurantId":restaurant_id,"branchCount":branch_ids.len()
+        "restaurantId":restaurant_id,"branchCount":branch_count
     }))))
 }
 
@@ -1312,6 +1317,14 @@ async fn tenant_me(
              'restaurant',CASE WHEN r.id IS NULL THEN NULL ELSE
                 json_build_object('id',r.id,'name',r.name,'address',r.address,
                                   'phone',r.phone,'email',r.email,'gstin',r.gstin) END,
+             'subscription',(SELECT json_build_object('id',s.id,'status',s.status,
+                'planId',s."planId",'planName',p.name,'periodEnd',s."currentPeriodEnd")
+                FROM "Subscription" s LEFT JOIN "Plan" p ON p.id=s."planId"
+                WHERE s."tenantId"=t.id ORDER BY s."createdAt" DESC LIMIT 1),
+             'devices',(SELECT COALESCE(json_agg(json_build_object(
+                'id',d.id,'deviceId',d."deviceId",'label',d.label,'active',d.active,
+                'lastSeenAt',d."lastSeenAt"
+             )),'[]'::json) FROM "RegisteredDevice" d WHERE d."tenantId"=t.id),
              'branches',(SELECT COALESCE(json_agg(json_build_object(
                  'id',b.id,'name',b.name,'code',b.code,'address',b.address,'phone',b.phone
              ) ORDER BY b.name),'[]'::json)
@@ -1387,9 +1400,39 @@ async fn update_tenant_profile(
     .await
     .map_err(|_| ApiError::Internal)?
     .ok_or(ApiError::NotFound)?;
+    if input.name.is_some() || input.address.is_some() || input.phone.is_some()
+        || input.email.is_some() || input.gstin.is_some()
+    {
+        sqlx::query(
+            r#"UPDATE "Restaurant" SET
+                 name=COALESCE($1,name),
+                 address=COALESCE($2,address),
+                 phone=COALESCE($3,phone),
+                 email=COALESCE($4,email),
+                 gstin=COALESCE($5,gstin),
+                 "updatedAt"=NOW()
+               WHERE id=(SELECT "restaurantId" FROM "Tenant" WHERE id=$6)"#,
+        )
+        .bind(input.name.as_deref().map(str::trim))
+        .bind(input.address.as_deref().map(str::trim))
+        .bind(input.phone.as_deref().map(str::trim))
+        .bind(input.email.as_deref().map(str::trim))
+        .bind(input.gstin.as_deref().map(str::trim))
+        .bind(&tenant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    }
     audit_in_transaction(
         &mut tx, &claims.sub, "TENANT_PROFILE_UPDATED", "Tenant", &tenant_id,
-        &json!({"name":input.name,"billingEmailChanged":input.billing_email.is_some()}),
+        &json!({
+            "name":input.name,
+            "billingEmailChanged":input.billing_email.is_some(),
+            "restaurantFieldsChanged": {
+                "address":input.address.is_some(),"phone":input.phone.is_some(),
+                "email":input.email.is_some(),"gstin":input.gstin.is_some()
+            }
+        }),
     ).await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(row.get("value")))
