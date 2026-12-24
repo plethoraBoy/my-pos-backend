@@ -2247,6 +2247,11 @@ async fn set_platform_admin(
     .await
     .map_err(|_| ApiError::Internal)?
     .ok_or(ApiError::NotFound)?;
+    let target_has_provider_role =
+        is_platform_admin(&current_role) || is_support_admin(&current_role);
+    if target_has_provider_role && !is_platform_owner(&claims.role) {
+        return Err(ApiError::Forbidden);
+    }
     if is_platform_owner(&current_role) && role_normalized != "platform owner" {
         let owner_count = sqlx::query_scalar::<_, i64>(
             r#"SELECT COUNT(*) FROM "User" u JOIN "Role" r ON r.id=u."roleId"
@@ -2535,6 +2540,15 @@ mod governance_tests {
         assert!(is_support_admin("Platform Support Admin"));
         assert!(is_tenant_role("Tenant Admin"));
         assert!(!is_tenant_role("Platform Support Admin"));
+    }
+
+    #[test]
+    fn only_platform_owners_can_change_existing_provider_roles() {
+        assert!(is_platform_admin("Platform Owner"));
+        assert!(is_platform_admin("Platform Admin"));
+        assert!(is_support_admin("Platform Support Admin"));
+        assert!(!is_platform_admin("Restaurant Owner"));
+        assert!(!is_support_admin("Branch Manager"));
     }
 
     #[test]
