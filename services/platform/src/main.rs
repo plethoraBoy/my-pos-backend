@@ -407,6 +407,11 @@ async fn create_tenant(
     {
         return Err(ApiError::BadRequest("A valid slug and non-empty tenant name are required".to_string()));
     }
+    if req.restaurant_id.is_none() && req.branch_ids.is_empty() {
+        return Err(ApiError::BadRequest(
+            "A restaurant tenant must be linked to an existing restaurant or branch".to_string(),
+        ));
+    }
     if req.branch_ids.iter().collect::<std::collections::HashSet<_>>().len() != req.branch_ids.len() {
         return Err(ApiError::BadRequest("branchIds must not contain duplicates".to_string()));
     }
@@ -463,6 +468,18 @@ async fn create_tenant(
         .await
         .map_err(|_| ApiError::Internal)?;
         if !owner_exists { return Err(ApiError::BadRequest("Tenant owner account is not active".to_string())); }
+        let owner_role = sqlx::query_scalar::<_, String>(
+            r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId" WHERE u.id=$1"#,
+        )
+        .bind(owner_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+        if is_platform_admin(&owner_role) || is_support_admin(&owner_role) {
+            return Err(ApiError::BadRequest(
+                "Platform administrator accounts must remain separate from restaurant tenant owners".to_string(),
+            ));
+        }
     }
 
     sqlx::query(
@@ -1733,15 +1750,19 @@ async fn add_tenant_admin(
     if !matches!(role.as_str(), "OWNER" | "ADMIN" | "MANAGER" | "STAFF") {
         return Err(ApiError::BadRequest("Role must be OWNER, ADMIN, MANAGER or STAFF".to_string()));
     }
-    let user_exists = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "User" WHERE id=$1 AND active=true AND "deletedAt" IS NULL)"#,
+    let user_role = sqlx::query_scalar::<_, String>(
+        r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
+           WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL"#,
     )
     .bind(&input.user_id)
-    .fetch_one(&state.pool)
+    .fetch_optional(&state.pool)
     .await
-    .map_err(|_| ApiError::Internal)?;
-    if !user_exists {
-        return Err(ApiError::NotFound);
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::NotFound)?;
+    if is_platform_admin(&user_role) || is_support_admin(&user_role) {
+        return Err(ApiError::BadRequest(
+            "Platform administrator accounts cannot be assigned restaurant tenant roles".to_string(),
+        ));
     }
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
@@ -2171,10 +2192,16 @@ async fn assign_tenant_admin_member(
     if !exists { return Err(ApiError::NotFound); }
 
     let mut tx=state.pool.begin().await.map_err(|_|ApiError::Internal)?;
-    let user_exists=sqlx::query_scalar::<_,bool>(
-        r#"SELECT EXISTS(SELECT 1 FROM "User" WHERE id=$1 AND active=true AND "deletedAt" IS NULL)"#,
-    ).bind(&input.user_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::Internal)?;
-    if !user_exists { return Err(ApiError::NotFound); }
+    let user_role=sqlx::query_scalar::<_,String>(
+        r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
+           WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL"#,
+    ).bind(&input.user_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::Internal)?
+      .ok_or(ApiError::NotFound)?;
+    if is_platform_admin(&user_role) || is_support_admin(&user_role) {
+        return Err(ApiError::BadRequest(
+            "Platform administrator accounts cannot be assigned restaurant tenant roles".to_string(),
+        ));
+    }
     sqlx::query(
         r#"INSERT INTO "TenantUser" (id,"tenantId","userId",role,active,"createdAt","updatedAt")
            VALUES ($1,$2,$3,$4,true,NOW(),NOW())
@@ -2392,6 +2419,8 @@ mod governance_tests {
         assert!(is_platform_admin("Platform Admin"));
         assert!(is_support_admin("Platform Support Admin"));
         assert!(!is_platform_admin("Restaurant Owner"));
+        assert!(!is_platform_admin("Branch Manager"));
+        assert!(is_support_admin("Platform Support Admin"));
         assert!(is_tenant_role("Tenant Admin"));
         assert!(!is_tenant_role("Platform Support Admin"));
     }
