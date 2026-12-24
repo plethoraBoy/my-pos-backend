@@ -1970,6 +1970,7 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "skyview-auth",
  "skyview-common",
  "skyview-observability",
  "sqlx",

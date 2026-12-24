@@ -179,6 +179,14 @@ pub const SERVICE_ROUTES: &[ServiceRoute] = &[
         service: "notifications",
     },
     ServiceRoute {
+        prefix: "/api/v1/platform",
+        service: "platform",
+    },
+    ServiceRoute {
+        prefix: "/api/v1/tenant",
+        service: "platform",
+    },
+    ServiceRoute {
         prefix: "/api/v1/plans",
         service: "platform",
     },

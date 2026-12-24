@@ -88,3 +88,22 @@ The monolith and its `LEGACY_BACKEND_URL` / `EXTRACTED_SERVICES` fallback have
 been removed; there is no hidden monolith route. See `docs/microservices/` for
 the architecture and ownership map; where older documents in that folder
 still describe the fallback, this README and the source are authoritative.
+
+
+## Platform and tenant administration API
+
+The platform service is a protected control plane. It verifies the bearer access
+token itself and applies separate platform and tenant scopes.
+
+- Platform administration: `/api/v1/platform/overview`, `/api/v1/platform/admins`,
+  and `/api/v1/platform/feature-flags`.
+- Tenant administration: `/api/v1/tenant/me`, `/api/v1/tenant/me/overview`,
+  `/api/v1/tenant/me/admins`, and `/api/v1/tenant/me/features`.
+- Platform tenant operations: tenant membership, status, and feature overrides
+  under `/api/v1/tenants/:id`.
+
+Apply `migrations/009_platform_tenant_governance.sql` after migration 008.
+Platform Owner and Platform Admin can manage global tenants and plans.
+Platform Support Admin receives read-only platform visibility. Tenant membership
+is scoped to the tenant and linked branch set; it does not grant platform-wide
+administration.
