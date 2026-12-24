@@ -67,6 +67,12 @@ struct TenantInput {
     name: String,
     #[serde(rename = "billingEmail", alias = "billing_email", default)]
     billing_email: Option<String>,
+    #[serde(rename = "restaurantId", alias = "restaurant_id", default)]
+    restaurant_id: Option<String>,
+    #[serde(rename = "ownerUserId", alias = "owner_user_id", default)]
+    owner_user_id: Option<String>,
+    #[serde(rename = "branchIds", alias = "branch_ids", default)]
+    branch_ids: Vec<String>,
 }
 #[derive(Deserialize)]
 struct PlanFeaturesInput {
@@ -354,24 +360,144 @@ async fn list_tenants(State(state): State<Arc<AppState>>) -> Result<Json<Vec<Val
 
 async fn create_tenant(
     State(state): State<Arc<AppState>>,
+    Extension(claims): Extension<Claims>,
     Json(req): Json<TenantInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    if req.slug.trim().is_empty() || req.name.trim().is_empty() {
-        return Err(ApiError::BadRequest("Slug and name required".to_string()));
+    let slug = req.slug.trim().to_ascii_lowercase();
+    let name = req.name.trim();
+    if slug.is_empty()
+        || slug.len() > 80
+        || !slug.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+        || name.is_empty()
+    {
+        return Err(ApiError::BadRequest("A valid slug and non-empty tenant name are required".to_string()));
     }
-    let id = Uuid::new_v4().to_string();
-    sqlx::query(r#"INSERT INTO "Tenant" (id,slug,name,status,"billingEmail","createdAt","updatedAt") VALUES ($1,$2,$3,'ACTIVE',$4,NOW(),NOW())"#)
-        .bind(&id)
-        .bind(req.slug.trim())
-        .bind(req.name.trim())
-        .bind(req.billing_email)
-        .execute(&state.pool)
+    if req.branch_ids.iter().collect::<std::collections::HashSet<_>>().len() != req.branch_ids.len() {
+        return Err(ApiError::BadRequest("branchIds must not contain duplicates".to_string()));
+    }
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+    let tenant_id = Uuid::new_v4().to_string();
+
+    let restaurant_id = if let Some(restaurant_id) = req.restaurant_id.as_deref() {
+        let exists = sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(SELECT 1 FROM "Restaurant" WHERE id=$1 AND "deletedAt" IS NULL)"#,
+        )
+        .bind(restaurant_id)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|_| ApiError::Internal)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "id": id, "slug": req.slug })),
-    ))
+        if !exists { return Err(ApiError::BadRequest("Restaurant does not exist".to_string())); }
+        Some(restaurant_id.to_string())
+    } else if !req.branch_ids.is_empty() {
+        let found = sqlx::query_scalar::<_, Option<String>>(
+            r#"SELECT "restaurantId" FROM "Branch" WHERE id=$1"#,
+        )
+        .bind(&req.branch_ids[0])
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?
+        .flatten()
+        .ok_or_else(|| ApiError::BadRequest("Branch does not exist".to_string()))?;
+        Some(found)
+    } else {
+        None
+    };
+
+    if !req.branch_ids.is_empty() {
+        let count = sqlx::query_scalar::<_, i64>(
+            r#"SELECT COUNT(*) FROM "Branch"
+               WHERE id = ANY($1) AND ($2::text IS NULL OR "restaurantId"=$2)"#,
+        )
+        .bind(&req.branch_ids)
+        .bind(restaurant_id.as_deref())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+        if count != req.branch_ids.len() as i64 {
+            return Err(ApiError::BadRequest("Every branch must belong to the selected restaurant".to_string()));
+        }
+    }
+
+    if let Some(owner_id) = req.owner_user_id.as_deref() {
+        let owner_exists = sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(SELECT 1 FROM "User" WHERE id=$1 AND active=true AND "deletedAt" IS NULL)"#,
+        )
+        .bind(owner_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+        if !owner_exists { return Err(ApiError::BadRequest("Tenant owner account is not active".to_string())); }
+    }
+
+    sqlx::query(
+        r#"INSERT INTO "Tenant" (id,slug,name,status,"billingEmail","restaurantId","ownerUserId","createdAt","updatedAt")
+           VALUES ($1,$2,$3,'ACTIVE',$4,$5,$6,NOW(),NOW())"#,
+    )
+    .bind(&tenant_id)
+    .bind(&slug)
+    .bind(name)
+    .bind(req.billing_email.as_deref().map(str::trim))
+    .bind(&restaurant_id)
+    .bind(req.owner_user_id.as_deref())
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| {
+        tracing::warn!(error=%error, slug, "tenant create failed");
+        ApiError::Conflict("Tenant slug already exists".to_string())
+    })?;
+
+    let branch_ids = if req.branch_ids.is_empty() {
+        if let Some(restaurant_id) = restaurant_id.as_deref() {
+            sqlx::query_scalar::<_, String>(r#"SELECT id FROM "Branch" WHERE "restaurantId"=$1"#)
+                .bind(restaurant_id)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(|_| ApiError::Internal)?
+        } else {
+            Vec::new()
+        }
+    } else {
+        req.branch_ids.clone()
+    };
+
+    for branch_id in branch_ids {
+        sqlx::query(
+            r#"INSERT INTO "TenantBranch" (id,"tenantId","branchId","createdAt")
+               VALUES ($1,$2,$3,NOW()) ON CONFLICT ("tenantId","branchId") DO NOTHING"#,
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&tenant_id)
+        .bind(branch_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    }
+
+    if let Some(owner_id) = req.owner_user_id.as_deref() {
+        sqlx::query(
+            r#"INSERT INTO "TenantUser" (id,"tenantId","userId",role,active,"createdAt","updatedAt")
+               VALUES ($1,$2,$3,'OWNER',true,NOW(),NOW())
+               ON CONFLICT ("tenantId","userId") DO UPDATE SET role='OWNER',active=true,"updatedAt"=NOW()"#,
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&tenant_id)
+        .bind(owner_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    }
+
+    audit_in_transaction(
+        &mut tx, &claims.sub, "TENANT_CREATED", "Tenant", &tenant_id,
+        &json!({"slug":slug,"name":name,"restaurantId":restaurant_id,"ownerUserId":req.owner_user_id}),
+    ).await?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
+
+    Ok((StatusCode::CREATED, Json(json!({
+        "id":tenant_id,"slug":slug,"name":name,"status":"ACTIVE",
+        "restaurantId":restaurant_id,"branchCount":branch_ids.len()
+    }))))
 }
 
 async fn set_subscription(
@@ -979,7 +1105,17 @@ async fn platform_authorization(
         .ok_or(ApiError::Unauthorized)?;
     let token = verify_access(token, &state.jwt_secret)
         .map_err(|_| ApiError::Unauthorized)?;
-    let claims = token.claims;
+    let mut claims = token.claims;
+    let current_role = sqlx::query_scalar::<_, String>(
+        r#"SELECT r.name FROM "User" u JOIN "Role" r ON r.id=u."roleId"
+           WHERE u.id=$1 AND u.active=true AND u."deletedAt" IS NULL"#,
+    )
+    .bind(&claims.sub)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::Unauthorized)?;
+    claims.role = current_role;
     let role = normalized_role(&claims.role);
 
     if path.starts_with("/api/v1/tenant/me") {
@@ -1129,6 +1265,40 @@ async fn assert_tenant_owner_or_admin(
     if allowed { Ok(()) } else { Err(ApiError::Forbidden) }
 }
 
+async fn list_my_tenants(
+    State(state): State<Arc<AppState>>,
+    Extension(claims): Extension<Claims>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let rows = sqlx::query(
+        r#"SELECT json_build_object(
+             'id',t.id,'slug',t.slug,'name',t.name,'status',t.status,
+             'role',COALESCE(tu.role,CASE WHEN t."ownerUserId"=$1 THEN 'OWNER' ELSE 'MEMBER' END),
+             'restaurantId',t."restaurantId"
+           ) AS value
+           FROM "Tenant" t
+           LEFT JOIN "TenantUser" tu ON tu."tenantId"=t.id AND tu."userId"=$1 AND tu.active=true
+           LEFT JOIN "TenantBranch" tb ON tb."tenantId"=t.id
+           LEFT JOIN "User" u ON u.id=$1
+           WHERE t.status NOT IN ('SUSPENDED','CANCELLED','DELETED')
+             AND (t."ownerUserId"=$1 OR tu.id IS NOT NULL
+                  OR (u."branchId" IS NOT NULL AND tb."branchId"=u."branchId"))
+           GROUP BY t.id,tu.role
+           ORDER BY t.name"#,
+    )
+    .bind(&claims.sub)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    Ok(Json(rows.into_iter().map(|row|row.get("value")).collect()))
+}
+
+async fn effective_tenant_features(
+    State(state): State<Arc<AppState>>,
+    Path(tenant_id): Path<String>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    tenant_features_for_id(&state.pool,&tenant_id).await.map(Json)
+}
+
 async fn tenant_me(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Claims>,
@@ -1200,6 +1370,7 @@ async fn update_tenant_profile(
     if input.name.as_deref().is_some_and(|value| value.trim().is_empty()) {
         return Err(ApiError::BadRequest("Tenant name cannot be empty".to_string()));
     }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
     let row = sqlx::query(
         r#"UPDATE "Tenant"
            SET name=COALESCE($1,name),
@@ -1212,10 +1383,10 @@ async fn update_tenant_profile(
     .bind(input.name.as_deref().map(str::trim))
     .bind(input.billing_email.as_deref().map(str::trim))
     .bind(&tenant_id)
-    .fetch_one(&state.pool)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| ApiError::Internal)?;
-    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
+    .map_err(|_| ApiError::Internal)?
+    .ok_or(ApiError::NotFound)?;
     audit_in_transaction(
         &mut tx, &claims.sub, "TENANT_PROFILE_UPDATED", "Tenant", &tenant_id,
         &json!({"name":input.name,"billingEmailChanged":input.billing_email.is_some()}),
@@ -1316,12 +1487,18 @@ async fn tenant_features_for_id(pool: &PgPool, tenant_id: &str) -> Result<Vec<Va
              SELECT pf."featureKey",pf."limitValue"
              FROM active_plan ap JOIN "PlanFeature" pf ON pf."planId"=ap."planId"
            ),
+           tenant_grants AS (
+             SELECT DISTINCT ON ("featureKey") "featureKey",effect,"limitValue"
+             FROM "FeatureGrant" WHERE "tenantId"=$1
+             ORDER BY "featureKey","updatedAt" DESC
+           ),
            keys AS (
              SELECT "featureKey" AS key FROM plan_features
-             UNION SELECT "featureKey" FROM "FeatureGrant" WHERE "tenantId"=$1
+             UNION SELECT "featureKey" FROM tenant_grants
              UNION SELECT key FROM "PlatformFeatureFlag"
            )
            SELECT keys.key,
+             (pf."featureKey" IS NOT NULL) AS plan_included,
              pf."limitValue" AS plan_limit,
              fg.effect AS grant_effect,
              fg."limitValue" AS grant_limit,
@@ -1331,7 +1508,7 @@ async fn tenant_features_for_id(pool: &PgPool, tenant_id: &str) -> Result<Vec<Va
              ff."scheduledAt" AS scheduled_at
            FROM keys
            LEFT JOIN plan_features pf ON pf."featureKey"=keys.key
-           LEFT JOIN "FeatureGrant" fg ON fg."tenantId"=$1 AND fg."featureKey"=keys.key
+           LEFT JOIN tenant_grants fg ON fg."featureKey"=keys.key
            LEFT JOIN "PlatformFeatureFlag" ff ON ff.key=keys.key
            ORDER BY keys.key"#,
     )
@@ -1347,6 +1524,7 @@ async fn tenant_features_for_id(pool: &PgPool, tenant_id: &str) -> Result<Vec<Va
     let mut features = Vec::new();
     for row in rows {
         let key: String = row.get("key");
+        let plan_included: bool = row.get("plan_included");
         let plan_limit: Option<i64> = row.get("plan_limit");
         let grant_effect: Option<String> = row.get("grant_effect");
         let grant_limit: Option<i64> = row.get("grant_limit");
@@ -1362,8 +1540,7 @@ async fn tenant_features_for_id(pool: &PgPool, tenant_id: &str) -> Result<Vec<Va
             && !kill_switch.unwrap_or(false)
             && rollout_enabled
             && schedule_enabled;
-        let plan_enabled = plan_limit.is_some() || grant_limit.is_some()
-            || grant_effect.as_deref() == Some("ALLOW");
+        let plan_enabled = plan_included;
         let tenant_denied = grant_effect.as_deref() == Some("DENY");
         let enabled = global_enabled && !tenant_denied && (plan_enabled || grant_effect.as_deref() == Some("ALLOW"));
         let limit = grant_limit.or(plan_limit);
@@ -1736,13 +1913,14 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/v1/platform/feature-flags/:id", axum::routing::patch(update_platform_feature_flag))
         .route("/api/v1/platform/feature-flags/:key/evaluate", get(evaluate_platform_feature_flag))
         .route("/api/v1/tenant/me", get(tenant_me).patch(update_tenant_profile))
+        .route("/api/v1/tenant/me/tenants", get(list_my_tenants))
         .route("/api/v1/tenant/me/overview", get(tenant_overview))
         .route("/api/v1/tenant/me/admins", get(tenant_admins).post(add_tenant_admin))
         .route("/api/v1/tenant/me/features", get(list_tenant_features))
         .route("/api/v1/tenants/:id/admins", get(tenant_admin_members).post(assign_tenant_admin_member))
         .route("/api/v1/tenants/:id/status", axum::routing::patch(update_tenant_status))
         .route("/api/v1/tenants/:id/feature-overrides", get(list_tenant_feature_overrides).put(replace_tenant_feature_overrides))
-        .route("/api/v1/tenants/:id/features/effective", get(list_tenant_feature_overrides))
+        .route("/api/v1/tenants/:id/features/effective", get(effective_tenant_features))
         .route(
             "/health",
             get(|| async { Json(json!({"status":"ok","service":"platform"})) }),
