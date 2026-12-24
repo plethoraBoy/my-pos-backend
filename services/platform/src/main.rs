@@ -1079,7 +1079,8 @@ fn is_tenant_role(role: &str) -> bool {
 fn support_can_read(path: &str) -> bool {
     matches!(
         path,
-        "/api/v1/audit"
+        "/api/v1/platform/overview"
+            | "/api/v1/audit"
             | "/api/v1/plans"
             | "/api/v1/tenants"
             | "/api/v1/platform/feature-flags"
@@ -1695,6 +1696,14 @@ async fn add_tenant_admin(
     let tenant_id = tenant_id_for_user(&state.pool, &claims.sub).await?;
     assert_tenant_owner_or_admin(&state.pool, &tenant_id, &claims.sub).await?;
     let role = input.role.trim().to_ascii_uppercase();
+    if role == "OWNER" {
+        let is_owner = sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1 AND "ownerUserId"=$2)
+               OR EXISTS(SELECT 1 FROM "TenantUser" WHERE "tenantId"=$1 AND "userId"=$2 AND active=true AND role='OWNER')"#,
+        )
+        .bind(&tenant_id).bind(&claims.sub).fetch_one(&state.pool).await.map_err(|_|ApiError::Internal)?;
+        if !is_owner { return Err(ApiError::Forbidden); }
+    }
     if !matches!(role.as_str(), "OWNER" | "ADMIN" | "MANAGER" | "STAFF") {
         return Err(ApiError::BadRequest("Role must be OWNER, ADMIN, MANAGER or STAFF".to_string()));
     }

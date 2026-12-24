@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS "TenantBranch" (
     "branchId" TEXT NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE UNIQUE INDEX IF NOT EXISTS "Tenant_slug_key" ON "Tenant"(slug);
 CREATE UNIQUE INDEX IF NOT EXISTS "TenantBranch_tenantId_branchId_key"
     ON "TenantBranch"("tenantId","branchId");
 CREATE INDEX IF NOT EXISTS "TenantBranch_branchId_idx" ON "TenantBranch"("branchId");
@@ -52,12 +53,29 @@ INSERT INTO "Role" (id,name,description,"createdAt","updatedAt") VALUES
     ('role-tenant-admin','Tenant Admin','Administrator for one restaurant tenant',NOW(),NOW())
 ON CONFLICT DO NOTHING;
 
--- Provider owner/admin get the current permission catalogue. The service role gate
--- still determines which platform endpoints each role may mutate.
+-- Keep provider roles separate from restaurant-operation permissions.
+INSERT INTO "Permission" (id,"key",label) VALUES
+    ('perm-platform-view','platform.view','View platform control plane'),
+    ('perm-platform-manage','platform.manage','Manage platform control plane'),
+    ('perm-platform-tenants','platform.tenants.manage','Manage tenants and subscriptions'),
+    ('perm-platform-features','platform.features.manage','Manage feature flags and entitlements'),
+    ('perm-platform-admins','platform.admins.manage','Manage platform administrators'),
+    ('perm-platform-audit','platform.audit.view','View platform audit history')
+ON CONFLICT ("key") DO NOTHING;
+
 INSERT INTO "RolePermission" ("roleId","permissionId")
-SELECT role_id,p.id
-FROM (VALUES ('role-platform-owner'),('role-platform-admin')) AS provider(role_id)
-CROSS JOIN "Permission" p
+SELECT 'role-platform-owner',p.id FROM "Permission" p
+WHERE p."key" LIKE 'platform.%'
+ON CONFLICT ("roleId","permissionId") DO NOTHING;
+
+INSERT INTO "RolePermission" ("roleId","permissionId")
+SELECT 'role-platform-admin',p.id FROM "Permission" p
+WHERE p."key" IN ('platform.view','platform.manage','platform.tenants.manage','platform.features.manage','platform.audit.view')
+ON CONFLICT ("roleId","permissionId") DO NOTHING;
+
+INSERT INTO "RolePermission" ("roleId","permissionId")
+SELECT 'role-platform-support-admin',p.id FROM "Permission" p
+WHERE p."key" IN ('platform.view','platform.audit.view')
 ON CONFLICT ("roleId","permissionId") DO NOTHING;
 
 -- Tenant Admin starts with the established Restaurant Owner permission set.
