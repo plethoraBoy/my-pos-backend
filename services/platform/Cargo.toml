@@ -14,3 +14,4 @@ chrono.workspace = true
 tracing.workspace = true
 skyview-common = { path = "../../crates/common" }
 skyview-observability = { path = "../../crates/observability" }
+skyview-auth = { path = "../../crates/auth" }
