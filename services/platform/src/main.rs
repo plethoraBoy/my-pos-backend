@@ -355,8 +355,35 @@ async fn create_plan(
 async fn update_plan_features(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Extension(claims): Extension<Claims>,
     Json(req): Json<PlanFeaturesInput>,
 ) -> Result<Json<Value>, ApiError> {
+    let plan_exists = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM "Plan" WHERE id=$1)"#,
+    )
+    .bind(&id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    if !plan_exists {
+        return Err(ApiError::NotFound);
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    for feature in &req.features {
+        let key = feature.feature_key.trim().to_ascii_lowercase();
+        if !valid_feature_key(&key) || feature.limit_value.is_some_and(|value| value < 0) {
+            return Err(ApiError::BadRequest(
+                "Each plan feature requires a valid feature key and non-negative limit".to_string(),
+            ));
+        }
+        if !seen.insert(key) {
+            return Err(ApiError::BadRequest(
+                "Feature keys must be unique within a subscription plan".to_string(),
+            ));
+        }
+    }
+
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
     sqlx::query(r#"DELETE FROM "PlanFeature" WHERE "planId"=$1"#)
         .bind(&id)
@@ -364,19 +391,24 @@ async fn update_plan_features(
         .await
         .map_err(|_| ApiError::Internal)?;
     for feature in &req.features {
-        if feature.feature_key.trim().is_empty() {
-            return Err(ApiError::BadRequest("Feature key required".to_string()));
-        }
         sqlx::query(r#"INSERT INTO "PlanFeature" (id,"planId","featureKey","limitValue","createdAt","updatedAt")
             VALUES ($1,$2,$3,$4,NOW(),NOW())"#)
             .bind(Uuid::new_v4().to_string())
             .bind(&id)
-            .bind(feature.feature_key.trim())
+            .bind(feature.feature_key.trim().to_ascii_lowercase())
             .bind(feature.limit_value)
             .execute(&mut *tx)
             .await
             .map_err(|_| ApiError::Internal)?;
     }
+    audit_in_transaction(
+        &mut tx,
+        &claims.sub,
+        "PLAN_FEATURES_REPLACED",
+        "Plan",
+        &id,
+        &json!({"count": req.features.len()}),
+    ).await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(json!({ "planId": id, "saved": req.features.len() })))
 }
@@ -561,10 +593,32 @@ async fn create_tenant(
 async fn set_subscription(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Extension(claims): Extension<Claims>,
     Json(req): Json<SubscriptionInput>,
 ) -> Result<Json<Value>, ApiError> {
+    let tenant_exists = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#,
+    )
+    .bind(&id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    if !tenant_exists {
+        return Err(ApiError::NotFound);
+    }
+    let plan_exists = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM "Plan" WHERE id=$1 AND active=true)"#,
+    )
+    .bind(&req.plan_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    if !plan_exists {
+        return Err(ApiError::BadRequest("An active subscription plan is required".to_string()));
+    }
+
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
-    sqlx::query(r#"UPDATE "Subscription" SET status='CANCELLED' WHERE "tenantId"=$1"#)
+    sqlx::query(r#"UPDATE "Subscription" SET status='CANCELLED',"updatedAt"=NOW() WHERE "tenantId"=$1 AND status NOT IN ('CANCELLED','EXPIRED')"#)
         .bind(&id)
         .execute(&mut *tx)
         .await
@@ -572,6 +626,14 @@ async fn set_subscription(
     let sid = Uuid::new_v4().to_string();
     sqlx::query(r#"INSERT INTO "Subscription" (id,"tenantId","planId",status,"currentPeriodStart","createdAt","updatedAt") VALUES ($1,$2,$3,'ACTIVE',NOW(),NOW(),NOW())"#)
         .bind(&sid).bind(&id).bind(&req.plan_id).execute(&mut *tx).await.map_err(|_| ApiError::Internal)?;
+    audit_in_transaction(
+        &mut tx,
+        &claims.sub,
+        "TENANT_SUBSCRIPTION_ASSIGNED",
+        "Subscription",
+        &sid,
+        &json!({"tenantId": id, "planId": req.plan_id}),
+    ).await?;
     tx.commit().await.map_err(|_| ApiError::Internal)?;
     Ok(Json(json!({ "id": sid, "status": "ACTIVE" })))
 }
@@ -579,16 +641,39 @@ async fn set_subscription(
 async fn register_device(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Extension(claims): Extension<Claims>,
     Json(req): Json<DeviceInput>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    if req.device_id.trim().is_empty() {
-        return Err(ApiError::BadRequest("Device ID required".to_string()));
+    let device_id = req.device_id.trim();
+    if device_id.is_empty() || device_id.len() > 160 {
+        return Err(ApiError::BadRequest("A valid device ID is required".to_string()));
     }
+    let tenant_exists = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#,
+    )
+    .bind(&id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    if !tenant_exists {
+        return Err(ApiError::NotFound);
+    }
+
     let did = Uuid::new_v4().to_string();
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::Internal)?;
     sqlx::query(r#"INSERT INTO "RegisteredDevice" (id,"tenantId","deviceId",label,role,"createdAt","updatedAt") VALUES ($1,$2,$3,$4,'CASHIER',NOW(),NOW())"#)
-        .bind(&did).bind(&id).bind(req.device_id.trim()).bind(req.label)
-        .execute(&state.pool).await.map_err(|_| ApiError::Internal)?;
-    Ok((StatusCode::CREATED, Json(json!({ "id": did }))))
+        .bind(&did).bind(&id).bind(device_id).bind(req.label.as_deref().map(str::trim))
+        .execute(&mut *tx).await.map_err(|_| ApiError::Internal)?;
+    audit_in_transaction(
+        &mut tx,
+        &claims.sub,
+        "TENANT_DEVICE_REGISTERED",
+        "RegisteredDevice",
+        &did,
+        &json!({"tenantId": id, "deviceId": device_id}),
+    ).await?;
+    tx.commit().await.map_err(|_| ApiError::Internal)?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": did, "deviceId": device_id }))))
 }
 
 async fn enterprise_records(
@@ -1928,6 +2013,16 @@ async fn replace_tenant_feature_overrides(
     Extension(claims): Extension<Claims>,
     Json(input): Json<TenantFeatureOverrideInput>,
 ) -> Result<Json<Value>, ApiError> {
+    let tenant_exists = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM "Tenant" WHERE id=$1)"#,
+    )
+    .bind(&tenant_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::Internal)?;
+    if !tenant_exists {
+        return Err(ApiError::NotFound);
+    }
     for feature in &input.features {
         if !valid_feature_key(&feature.feature_key)
             || !matches!(feature.effect.to_ascii_uppercase().as_str(), "ALLOW" | "DENY")
